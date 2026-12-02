@@ -199,7 +199,9 @@ async fn main() -> anyhow::Result<()> {
         Commands::Clean(args) => commands::clean::run(args, &cli.output).await?,
         Commands::Db(args) => commands::db::run(args, &cli.output, cli.offline).await?,
         Commands::Auth(args) => commands::auth::run(args, &cli.output).await?,
-        Commands::Diagnostic(args) => commands::diagnostic::run(args).await?,
+        Commands::Diagnostic(args) => {
+            commands::diagnostic::run(args, &network, &loaded_config).await?
+        }
         Commands::History => commands::history::run(&cli.output).await?,
         Commands::Serve(args) => commands::serve::run(args, &network).await?,
         Commands::SearchError(args) => commands::search_error::run(args, &cli.output).await?,
@@ -339,6 +341,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_diff_with_output_json_and_save_flags() {
+        let cli = Cli::try_parse_from([
+            "grat",
+            "--output",
+            "json",
+            "--save",
+            "diff.json",
+            "diff",
+            "0123456789abcdef",
+        ])
+        .expect("cli should parse diff with options");
+
+        assert_eq!(cli.output, "json");
+        assert_eq!(cli.save.as_deref(), Some("diff.json"));
+        match cli.command {
+            Commands::Diff(args) => assert_eq!(args.tx_hash, "0123456789abcdef"),
+            _ => panic!("expected diff command"),
+        }
+    }
+
+    #[test]
     fn parses_save_flag_for_trace() {
         let tx_hash = "a".repeat(64);
         let cli = Cli::try_parse_from(["grat", "--save", "report.json", "trace", &tx_hash])
@@ -456,6 +479,47 @@ mod tests {
     fn no_cache_absent_by_default() {
         let cli = Cli::try_parse_from(["grat", "decode", "abc123"]).expect("cli should parse");
         assert!(!cli.no_cache);
+    }
+
+    #[test]
+    fn parses_inspect_tx_hash_and_optional_op_index() {
+        let cli = Cli::try_parse_from(["grat", "inspect", "abc123"]).expect("cli should parse");
+        match cli.command {
+            Commands::Inspect(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert!(args.op_index.is_none());
+            }
+            _ => panic!("expected inspect command"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "grat",
+            "inspect",
+            "abc123",
+            "--op-index",
+            "0",
+            "--save",
+            "op0.json",
+        ])
+        .expect("cli should parse inspect with --op-index and --save");
+        assert_eq!(cli.save.as_deref(), Some("op0.json"));
+        match cli.command {
+            Commands::Inspect(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert_eq!(args.op_index, Some(0));
+            }
+            _ => panic!("expected inspect command"),
+        }
+    }
+
+    #[test]
+    fn parses_quiet_flag_for_diagnostic() {
+        let cli = Cli::try_parse_from(["grat", "diagnostic", "--quiet"])
+            .expect("diagnostic should parse with --quiet");
+        match cli.command {
+            Commands::Diagnostic(args) => assert!(args.quiet),
+            _ => panic!("expected diagnostic command"),
+        }
     }
 
     fn completion_script(shell: clap_complete::Shell) -> String {
