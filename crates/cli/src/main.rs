@@ -141,6 +141,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     output::theme::set_color_enabled(!cli.no_color);
+    colored::control::set_override(!cli.no_color);
 
     let mut network = grat_core::network::config::resolve_network(&cli.network);
     if let Some(ref rpc_url) = cli.rpc_url {

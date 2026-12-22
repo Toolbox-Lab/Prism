@@ -1,4 +1,4 @@
-use colored::Colorize;
+use crate::output::theme::ColorPalette;
 use grat_core::types::report::{DiagnosticReport, Severity};
 use std::collections::HashMap;
 use tabled::{settings::Style, Table, Tabled};
@@ -50,11 +50,11 @@ impl ErrorSummaryList {
         let mut rows: Vec<ErrorSummaryRow> = grouped
             .into_iter()
             .map(|((category, name, severity), (count, message))| {
+                let palette = ColorPalette::default();
                 let sev_str = match severity.as_str() {
-                    "Fatal" => "FATAL".red().bold().to_string(),
-                    "Error" => "ERROR".red().to_string(),
-                    "Warning" => "WARN".yellow().to_string(),
-                    "Info" => "INFO".blue().to_string(),
+                    "Fatal" | "Error" => palette.error_text(&severity.to_uppercase()),
+                    "Warning" => palette.warning_text("WARN"),
+                    "Info" => palette.metadata_text("INFO"),
                     _ => severity,
                 };
 

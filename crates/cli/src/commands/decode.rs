@@ -44,12 +44,7 @@ pub async fn run(
         }
     }
 
-    for (i, report) in reports.iter().enumerate() {
-        if reports.len() > 1 {
-            println!("\n=== Operation {} ===", i + 1);
-        }
-        crate::output::print_diagnostic_report(report, effective_output)?;
-    }
+    crate::output::print_diagnostic_reports(&reports, effective_output)?;
 
     if let Some(path) = save {
         let json = serde_json::to_string_pretty(&reports)?;

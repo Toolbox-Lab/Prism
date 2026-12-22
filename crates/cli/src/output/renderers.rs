@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
 use crate::output::theme::ColorPalette;
-use colored::Colorize;
 use grat_core::types::report::{DiagnosticReport, FeeBreakdown, RootCause, TransactionContext};
 use grat_core::types::trace::ResourceProfile;
 use tabled::{Table, Tabled};
@@ -64,6 +63,7 @@ impl<'a> ErrorCard<'a> {
 
     pub fn render(&self) -> String {
         let mut output = String::new();
+        let palette = ColorPalette::default();
 
         let category_badge = format!("[{}]", self.report.error_category.to_uppercase());
         let error_line = format!(" {} ({})", self.report.error_name, self.report.error_code);
@@ -75,25 +75,22 @@ impl<'a> ErrorCard<'a> {
             + 4;
         let border = "█".repeat(max_width);
 
-        let border_colored = border.red().bold().to_string();
-        let category_colored = category_badge.red().bold().to_string();
-        let error_colored = error_line.red().bold().to_string();
-        let summary_colored = self.report.summary.white().to_string();
+        let border_colored = palette.error_text(&border);
+        let category_colored = palette.error_text(&category_badge);
+        let error_colored = palette.error_text(&error_line);
+        let summary_colored = palette.accent_text(&self.report.summary);
+        let bar = palette.error_text("█");
 
         output.push_str(&format!("{border_colored}\n"));
-        output.push_str(&format!("{} {}\n", "█".red().bold(), category_colored));
-        output.push_str(&format!("{} {}\n", "█".red().bold(), error_colored));
+        output.push_str(&format!("{bar} {category_colored}\n"));
+        output.push_str(&format!("{bar} {error_colored}\n"));
 
         if let Some(contract_error) = &self.report.contract_error {
             let component_line = format!("Component: {}", contract_error.contract_id);
-            output.push_str(&format!(
-                "{} {}\n",
-                "█".red().bold(),
-                component_line.white()
-            ));
+            output.push_str(&format!("{bar} {}\n", palette.accent_text(&component_line)));
         }
 
-        output.push_str(&format!("{} {}\n", "█".red().bold(), summary_colored));
+        output.push_str(&format!("{bar} {summary_colored}\n"));
         output.push_str(&format!("{border_colored}\n"));
 
         output
@@ -120,14 +117,12 @@ impl<'a> FixList<'a> {
         output.push_str(&palette.accent_text("SUGGESTED FIXES\n"));
 
         for fix in self.fixes {
-            let fix_id = format!("[fix:{}]", fix.id).cyan();
+            let fix_id = palette.metadata_text(&format!("[fix:{}]", fix.id));
             output.push_str(&format!("  • {} {}\n", fix_id, fix.description));
 
             if let Some(code) = &fix.remedy_code {
-                let code_block = format!("    ```\n    {}\n    ```", code.trim())
-                    .dimmed()
-                    .to_string();
-                output.push_str(&format!("{code_block}\n"));
+                let code_block = format!("    ```\n    {}\n    ```", code.trim());
+                output.push_str(&format!("{}\n", palette.muted_text(&code_block)));
             }
         }
 
@@ -155,7 +150,7 @@ impl<'a> CauseList<'a> {
         output.push_str(&palette.accent_text("COMMON CAUSES\n"));
 
         for cause in self.causes {
-            let likelihood = format!("[{}]", cause.likelihood).cyan();
+            let likelihood = palette.metadata_text(&format!("[{}]", cause.likelihood));
             output.push_str(&format!("  - {} {}\n", likelihood, cause.description));
         }
 

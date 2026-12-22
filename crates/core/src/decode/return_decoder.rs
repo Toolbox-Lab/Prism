@@ -1,5 +1,7 @@
 use crate::decode::enum_decoder::EnumDecoder;
+use crate::decode::recursive_decoder::{RecursiveTypeDecoder, TypeRef};
 use crate::decode::struct_decoder::StructDecoder;
+use crate::decode::tuple_decoder::TupleDecoder;
 use crate::spec::decoder::{ContractFunction, ContractSpec, ContractStructDef};
 use serde_json::{json, Value};
 use stellar_xdr::curr::{ScSpecTypeDef, ScVal};
@@ -229,13 +231,9 @@ impl ReturnValueDecoder {
             },
             ScSpecTypeDef::Tuple(tuple_spec) => match val {
                 ScVal::Vec(Some(v)) => {
-                    match TupleDecoder.decode_vec(
-                        v,
-                        &tuple_spec.value_types,
-                        |item, type_def| {
-                            Self::decode_value(item, Some(type_def), contract_spec)
-                        },
-                    ) {
+                    match TupleDecoder.decode_vec(v, &tuple_spec.value_types, |item, type_def| {
+                        Self::decode_value(item, Some(type_def), contract_spec)
+                    }) {
                         Ok(items) => Value::Array(items),
                         Err(error) => json!({ "error": error.to_string() }),
                     }

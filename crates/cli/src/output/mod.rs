@@ -11,6 +11,7 @@ pub mod human;
 pub mod json;
 pub mod renderers;
 pub mod theme;
+pub mod trace_tree;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
@@ -42,11 +43,40 @@ pub fn print_diagnostic_report(
     }
 }
 
+pub fn print_diagnostic_reports(
+    reports: &[DiagnosticReport],
+    output_format: &str,
+) -> anyhow::Result<()> {
+    let format = OutputFormat::parse(output_format);
+
+    if reports.is_empty() {
+        return Ok(());
+    }
+
+    if format == OutputFormat::Json {
+        println!("{}", serde_json::to_string_pretty(reports)?);
+        return Ok(());
+    }
+
+    for (index, report) in reports.iter().enumerate() {
+        if reports.len() > 1 {
+            println!("\n=== Operation {} ===", index + 1);
+        }
+        match format {
+            OutputFormat::Json => unreachable!(),
+            OutputFormat::Short => compact::print_report(report)?,
+            OutputFormat::Human => human::print_report(report)?,
+        }
+    }
+
+    Ok(())
+}
+
 pub fn format_trace(trace: &ExecutionTrace, output_format: &str) -> anyhow::Result<String> {
     Ok(match OutputFormat::parse(output_format) {
         OutputFormat::Json => serde_json::to_string_pretty(trace)?,
         OutputFormat::Short => format_trace_summary(trace),
-        OutputFormat::Human => format!("{trace:#?}"),
+        OutputFormat::Human => trace_tree::render_trace_tree_string(trace)?,
     })
 }
 
@@ -199,11 +229,59 @@ fn format_state_diff_summary(diff: &StateDiff) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::OutputFormat;
+    use super::{format_trace, OutputFormat};
+    use grat_core::types::trace::{
+        ContractInvocation, ExecutionTrace, ResourceProfile, StateDiff, TraceId,
+    };
 
     #[test]
     fn parses_short_and_compact_as_short_mode() {
         assert_eq!(OutputFormat::parse("short"), OutputFormat::Short);
         assert_eq!(OutputFormat::parse("compact"), OutputFormat::Short);
+    }
+
+    fn sample_trace() -> ExecutionTrace {
+        ExecutionTrace {
+            tx_hash: "abc123".to_string(),
+            ledger_sequence: 42,
+            network: "testnet".to_string(),
+            invocations: vec![ContractInvocation {
+                trace_id: TraceId::new(),
+                contract_id: "CABC".to_string(),
+                function_name: "transfer".to_string(),
+                arguments: vec!["amount: 10".to_string()],
+                return_value: None,
+                host_calls: vec![],
+                sub_invocations: vec![],
+                total_cpu_instructions: 1_500,
+                total_memory_bytes: 2_048,
+                is_error: false,
+            }],
+            state_diff: StateDiff::default(),
+            resource_profile: ResourceProfile::default(),
+            diagnostic_events: vec![],
+        }
+    }
+
+    #[test]
+    fn format_trace_renders_tree_in_human_mode() {
+        let out = format_trace(&sample_trace(), "human").expect("format trace");
+        assert!(out.contains("Execution Trace Tree"));
+        assert!(out.contains("CABC"));
+        assert!(out.contains("transfer"));
+    }
+
+    #[test]
+    fn format_trace_renders_summary_in_short_mode() {
+        let out = format_trace(&sample_trace(), "short").expect("format trace");
+        assert!(out.starts_with("Status: Complete"));
+        assert!(out.contains("Tx: abc123"));
+    }
+
+    #[test]
+    fn format_trace_renders_json_in_json_mode() {
+        let out = format_trace(&sample_trace(), "json").expect("format trace");
+        let value: serde_json::Value = serde_json::from_str(&out).expect("valid json");
+        assert_eq!(value["tx_hash"], "abc123");
     }
 }
