@@ -292,7 +292,7 @@ async fn stream_trace_replay(
                 .into_iter()
                 .enumerate()
                 .map(|(idx, event)| DiagnosticEventMessage {
-                    event_type: event.kind.to_string(),
+                    event_type: event.kind.to_string().to_lowercase(),
                     topics: event.topics.iter().map(scval_to_readable_string).collect(),
                     data: std::collections::HashMap::from([(
                         "value".to_string(),

@@ -54,7 +54,11 @@ pub fn print_diagnostic_reports(
     }
 
     if format == OutputFormat::Json {
-        println!("{}", serde_json::to_string_pretty(reports)?);
+        if reports.len() == 1 {
+            println!("{}", serde_json::to_string_pretty(&reports[0])?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(reports)?);
+        }
         return Ok(());
     }
 
@@ -76,7 +80,29 @@ pub fn format_trace(trace: &ExecutionTrace, output_format: &str) -> anyhow::Resu
     Ok(match OutputFormat::parse(output_format) {
         OutputFormat::Json => serde_json::to_string_pretty(trace)?,
         OutputFormat::Short => format_trace_summary(trace),
-        OutputFormat::Human => trace_tree::render_trace_tree_string(trace)?,
+        OutputFormat::Human => {
+            let mut out = trace_tree::render_trace_tree_string(trace)?;
+            if !trace.diagnostic_events.is_empty() {
+                out.push_str("\nDiagnostic Events:\n");
+                for (idx, event) in trace.diagnostic_events.iter().enumerate() {
+                    out.push_str(&format!("   [{}] {}\n", idx + 1, event.event_type));
+                    for topic in &event.topics {
+                        out.push_str(&format!("       topic: {}\n", topic));
+                    }
+                    for (key, value) in &event.data {
+                        out.push_str(&format!("       {}: {}\n", key, value));
+                    }
+                }
+            }
+            if !trace.state_diff.entries.is_empty() {
+                out.push_str(&format!(
+                    "\nState Diff: {} entr{}\n",
+                    trace.state_diff.entries.len(),
+                    if trace.state_diff.entries.len() == 1 { "y" } else { "ies" }
+                ));
+            }
+            out
+        }
     })
 }
 

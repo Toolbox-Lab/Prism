@@ -243,22 +243,39 @@ pub fn render_trace_tree<W: WriteColor>(
     write!(writer, "📈 Resource Summary")?;
     colors::reset(writer);
     writeln!(writer)?;
+    let cpu_percent = if trace.resource_profile.cpu_limit == 0 {
+        "N/A".to_string()
+    } else {
+        format!(
+            "{}%",
+            (((trace.resource_profile.total_cpu as f64)
+                / (trace.resource_profile.cpu_limit as f64))
+                * 100.0) as u32
+        )
+    };
+    let mem_percent = if trace.resource_profile.memory_limit == 0 {
+        "N/A".to_string()
+    } else {
+        format!(
+            "{}%",
+            (((trace.resource_profile.total_memory as f64)
+                / (trace.resource_profile.memory_limit as f64))
+                * 100.0) as u32
+        )
+    };
     writeln!(
         writer,
-        "   CPU: {}/{} ({}%)",
+        "   CPU: {}/{} ({})",
         format_cpu_usage(trace.resource_profile.total_cpu),
         format_cpu_usage(trace.resource_profile.cpu_limit),
-        (((trace.resource_profile.total_cpu as f64) / (trace.resource_profile.cpu_limit as f64))
-            * 100.0) as u32
+        cpu_percent
     )?;
     writeln!(
         writer,
-        "   Memory: {}/{} ({}%)",
+        "   Memory: {}/{} ({})",
         format_memory_usage(trace.resource_profile.total_memory),
         format_memory_usage(trace.resource_profile.memory_limit),
-        (((trace.resource_profile.total_memory as f64)
-            / (trace.resource_profile.memory_limit as f64))
-            * 100.0) as u32
+        mem_percent
     )?;
     writeln!(writer)?;
 
