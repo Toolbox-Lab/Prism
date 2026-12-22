@@ -57,13 +57,14 @@ impl DiskCache {
         V: Serialize + Sync,
     {
         let key = key.to_owned();
-        let encoded = bincode::serialize(value).map_err(|e| GratError::CacheSerializationError {
-            key: key.clone(),
-            reason: e.to_string(),
-        });
+        let encoded =
+            bincode::serialize(value).map_err(|e| GratError::CacheSerializationError {
+                key: key.clone(),
+                reason: e.to_string(),
+            })?;
 
         let db = Arc::clone(&self.db);
-        let encoded = encoded?;
+
         let cache_key = match ledger_sequence {
             Some(sequence) => Self::ledger_key(&key, sequence),
             None => key.as_bytes().to_vec(),
@@ -99,6 +100,7 @@ impl DiskCache {
     {
         let db = Arc::clone(&self.db);
         let key = key.to_owned();
+
         let lookup_key = match ledger_sequence {
             Some(sequence) => Self::ledger_key(&key, sequence),
             None => key.as_bytes().to_vec(),
@@ -113,7 +115,7 @@ impl DiskCache {
             return Ok(None);
         };
 
-        let value =
+        let value: V =
             bincode::deserialize(&bytes).map_err(|e| GratError::CacheDeserializationError {
                 key,
                 reason: e.to_string(),
@@ -125,6 +127,7 @@ impl DiskCache {
     pub async fn remove(&self, key: &str, ledger_sequence: Option<u32>) -> GratResult<()> {
         let db = Arc::clone(&self.db);
         let key = key.to_owned();
+
         let lookup_key = match ledger_sequence {
             Some(sequence) => Self::ledger_key(&key, sequence),
             None => key.as_bytes().to_vec(),
@@ -153,6 +156,7 @@ impl DiskCache {
 
     pub async fn prune_older_than(&self, ledger_sequence: u32) -> GratResult<()> {
         let db = Arc::clone(&self.db);
+
         tokio::task::spawn_blocking(move || {
             let ledger_index = db
                 .open_tree(b"ledger_index")

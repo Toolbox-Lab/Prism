@@ -534,6 +534,7 @@ mod tests {
     fn heatmap_renders_function_names() {
         let profile = make_profile(vec![ResourceHotspot {
             location: "transfer::invoke".to_string(),
+            call_count: 1,
             cpu_instructions: 800_000,
             cpu_percentage: 80.0,
             memory_bytes: 300_000,

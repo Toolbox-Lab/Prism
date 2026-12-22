@@ -260,6 +260,7 @@ mod tests {
             state_diff: StateDiff::default(),
             resource_profile: ResourceProfile::default(),
             diagnostic_events: vec![],
+            auth_chains: vec![],
         }
     }
 

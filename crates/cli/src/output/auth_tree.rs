@@ -261,6 +261,7 @@ mod tests {
             state_diff: Default::default(),
             resource_profile: Default::default(),
             diagnostic_events: vec![],
+            auth_chains: vec![],
         };
 
         let result = render_auth_tree(&trace).unwrap();
@@ -305,6 +306,7 @@ mod tests {
             state_diff: Default::default(),
             resource_profile: Default::default(),
             diagnostic_events: vec![],
+            auth_chains: vec![],
         };
 
         let result = render_auth_tree(&trace).unwrap();

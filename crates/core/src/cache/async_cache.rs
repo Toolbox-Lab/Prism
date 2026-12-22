@@ -3,7 +3,6 @@ use std::sync::Arc;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::cache::disk::DiskCache;
-use crate::cache::provider::CacheProvider;
 use crate::error::GratResult;
 
 #[derive(Clone)]
