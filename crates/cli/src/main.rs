@@ -1,9 +1,13 @@
+mod commands;
 mod config;
+mod output;
+mod ui;
 mod version_check;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{generate, Shell};
 use config::Config;
+use grat_core::types::config::NetworkConfig;
 use grat_core::Network;
 use std::fs;
 use std::io;
@@ -44,17 +48,6 @@ impl FromStr for OutputFormat {
             other => Err(format!(
                 "unknown output format '{other}' (expected human, json, compact, or short)"
             )),
-        }
-    }
-}
-
-impl From<OutputFormat> for grat_core::decode::OutputFormat {
-    fn from(value: OutputFormat) -> Self {
-        match value {
-            OutputFormat::Human => Self::Human,
-            OutputFormat::Json => Self::Json,
-            OutputFormat::Compact => Self::Compact,
-            OutputFormat::Short => Self::Short,
         }
     }
 }
@@ -160,11 +153,13 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Decode a transaction failure and identify the root cause
-    Decode(DecodeArgs),
-    /// Replay a transaction and show a hierarchical execution timeline
+    Decode(commands::decode::DecodeArgs),
+    /// Decode multiple transactions and print a batch summary
+    Batch(commands::batch::BatchArgs),
+    /// Replay a historical transaction and show a hierarchical execution timeline
     Trace(TxHashArgs),
-    /// Launch the interactive TUI debugger
-    Replay(ReplayArgs),
+    /// Replay a historical transaction offline, optionally in the interactive TUI
+    Replay(commands::replay::ReplayArgs),
     /// Identify resource consumption hotspots in contract execution
     Profile(TxHashArgs),
     /// View full transaction context including arguments, auth, and fees
@@ -172,9 +167,9 @@ pub enum Commands {
     /// View ledger state changes before and after transaction execution
     Diff(DiffArgs),
     /// Re-simulate a transaction with modified inputs and compare outcomes
-    Whatif(WhatifArgs),
+    Whatif(commands::whatif::WhatIfArgs),
     /// Export a transaction as a standalone Rust regression test
-    Export(ExportArgs),
+    Export(commands::export::ExportArgs),
     /// Start the WebSocket server for real-time trace streaming
     Serve(ServeArgs),
     /// Manage the local Error Taxonomy Database
@@ -185,36 +180,10 @@ pub enum Commands {
 }
 
 #[derive(Debug, Args)]
-pub struct DecodeArgs {
-    /// Transaction hash to decode
-    #[arg(
-        value_name = "TX_HASH",
-        required_unless_present = "raw",
-        conflicts_with = "raw"
-    )]
-    pub tx_hash: Option<String>,
-
-    /// Decode raw error text or raw XDR instead of a transaction hash
-    #[arg(long, value_name = "RAW")]
-    pub raw: Option<String>,
-}
-
-#[derive(Debug, Args)]
 pub struct TxHashArgs {
     /// 64-character hex transaction hash
     #[arg(value_name = "TX_HASH")]
     pub tx_hash: String,
-}
-
-#[derive(Debug, Args)]
-pub struct ReplayArgs {
-    /// 64-character hex transaction hash
-    #[arg(value_name = "TX_HASH")]
-    pub tx_hash: String,
-
-    /// Launch the interactive terminal debugger
-    #[arg(long, short = 'i')]
-    pub interactive: bool,
 }
 
 #[derive(Debug, Args)]
@@ -226,32 +195,6 @@ pub struct DiffArgs {
     /// Show raw XDR instead of decoded values
     #[arg(long)]
     pub xdr: bool,
-}
-
-#[derive(Debug, Args)]
-pub struct WhatifArgs {
-    /// 64-character hex transaction hash
-    #[arg(value_name = "TX_HASH")]
-    pub tx_hash: String,
-
-    /// Patch file describing modified inputs
-    #[arg(long, short = 'm', value_name = "PATCH_FILE")]
-    pub modify: PathBuf,
-}
-
-#[derive(Debug, Args)]
-pub struct ExportArgs {
-    /// 64-character hex transaction hash
-    #[arg(value_name = "TX_HASH")]
-    pub tx_hash: String,
-
-    /// Export format
-    #[arg(long, default_value = "test", value_name = "FORMAT")]
-    pub format: String,
-
-    /// Output file or existing directory
-    #[arg(long, short = 'o', value_name = "PATH")]
-    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -326,20 +269,67 @@ async fn main() -> ExitCode {
         "Resolved CLI configuration"
     );
 
+    let mut network_config = NetworkConfig::for_network(network.clone());
+    network_config.rpc_url = rpc_url.clone();
+    network_config.no_cache = cli.no_cache;
+    let save = cli.save.as_deref().and_then(|path| path.to_str());
+
     match &cli.command {
+        Commands::Decode(args) => {
+            let owned = commands::decode::DecodeArgs {
+                tx_hash: args.tx_hash.clone(),
+                raw: args.raw,
+                short: args.short,
+            };
+            finish(
+                commands::decode::run_with_options(
+                    owned,
+                    &network_config,
+                    output.as_str(),
+                    save,
+                    cli.offline,
+                )
+                .await,
+            )
+        }
+        Commands::Batch(args) => {
+            let owned = commands::batch::BatchArgs {
+                tx_hashes: args.tx_hashes.clone(),
+                file: args.file.clone(),
+            };
+            finish(
+                commands::batch::run_with_options(
+                    owned,
+                    &network_config,
+                    output.as_str(),
+                    save,
+                    cli.offline,
+                )
+                .await,
+            )
+        }
+        Commands::Replay(args) => finish(commands::replay::run(args, &network_config).await),
+        Commands::Whatif(args) => finish(commands::whatif::run(args, &network_config).await),
+        Commands::Export(args) => finish(commands::export::run(args, &network_config).await),
         Commands::Db(args) => match args.command {
             DbCommand::Update => run_db_update(&cli, output).await,
         },
-        Commands::Decode(_) => emit_stub(&cli, "decode", output),
         Commands::Trace(_) => emit_stub(&cli, "trace", output),
-        Commands::Replay(_) => emit_stub(&cli, "replay", output),
         Commands::Profile(_) => emit_stub(&cli, "profile", output),
         Commands::Inspect(_) => emit_stub(&cli, "inspect", output),
         Commands::Diff(_) => emit_stub(&cli, "diff", output),
-        Commands::Whatif(_) => emit_stub(&cli, "whatif", output),
-        Commands::Export(_) => emit_stub(&cli, "export", output),
         Commands::Serve(_) => emit_stub(&cli, "serve", output),
         Commands::Completions(_) => unreachable!("completions return before command dispatch"),
+    }
+}
+
+fn finish(result: anyhow::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(1)
+        }
     }
 }
 

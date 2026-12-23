@@ -98,8 +98,8 @@ impl Config {
         }
 
         let network_value = first_str(&tables, &["default_network", "network"], "default_network")?;
-        if let Some(network) = network_value {
-            config.default_network = parse_default_network(&network)?;
+        if let Some(ref network) = network_value {
+            config.default_network = parse_default_network(network)?;
         }
 
         let rpc_url = first_str(&tables, &["default_rpc_url", "rpc_url"], "rpc_url")?;
