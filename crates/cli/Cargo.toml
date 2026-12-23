@@ -1,0 +1,60 @@
+[lints]
+workspace = true
+
+[package]
+name = "grat-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+publish = false
+
+[[bin]]
+name = "grat"
+path = "src/main.rs"
+
+[lib]
+name = "grat_cli"
+path = "src/lib.rs"
+
+[dependencies]
+# The commands in this crate use the taxonomy and version APIs only; the
+# decode/replay stack is not needed (and pulls in soroban-env-host).
+# Declared directly (not via workspace) because Cargo ignores
+# `default-features = false` on workspace-inherited dependencies.
+grat-core = { path = "../core", default-features = false, features = ["taxonomy"] }
+
+# CLI framework
+clap = { workspace = true }
+clap_complete = { workspace = true }
+anyhow = { workspace = true }
+
+# Terminal output
+colored = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Async runtime / local streaming server
+tokio = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+
+# Configuration & filesystem locations
+directories = { workspace = true }
+toml = { workspace = true }
+
+# HTTP client (diagnostics)
+reqwest = { workspace = true }
+
+# Credential prompts
+rpassword = { workspace = true }
+
+# Logging
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true }

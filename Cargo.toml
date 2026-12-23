@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/core",
+    "crates/cli",
     "crates/wasm",
 ]
 
@@ -65,10 +66,12 @@ hex = "0.4.3"
 libc = "0.2"
 sha2 = "0.10"
 
-# Web Server (using built-in HTTP server)
+# Web Server
+axum = { version = "0.8", features = ["ws"] }
 
 # CLI Framework & Output
 clap = { version = "4", features = ["derive", "env", "color"] }
+clap_complete = "4"
 anyhow = "1"
 thiserror = "1"
 colored = "2"
