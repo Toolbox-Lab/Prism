@@ -27,12 +27,6 @@ pub struct WhatIfArgs {
     #[arg(value_name = "TX_HASH")]
     pub tx_hash: String,
 
-    /// Network the transaction was submitted to.
-    ///
-    /// Accepts `mainnet`, `testnet`, `futurenet`, `local`, or a custom RPC URL.
-    #[arg(long, short = 'n', default_value = "testnet", value_name = "NETWORK")]
-    pub network: String,
-
     /// One or more patches to apply before re-simulating.
     ///
     /// Each value is a JSON object with a `type` field that must be one of:
@@ -41,8 +35,12 @@ pub struct WhatIfArgs {
     ///   `ModifyLedgerEntry`   – `{"type":"ModifyLedgerEntry","key":"<b64>","new_value":"<b64 or JSON>"}`
     ///   `ModifyResourceLimits`– `{"type":"ModifyResourceLimits","cpu_limit":5000000}`
     ///   `ModifyAuth`          – `{"type":"ModifyAuth","add_signer":"G..."}`
-    #[arg(long, value_name = "JSON", required = true)]
+    #[arg(long, value_name = "JSON", conflicts_with = "modify")]
     pub patch: Vec<String>,
+
+    /// File containing a JSON patch (or array of patches) to apply.
+    #[arg(long, short = 'm', value_name = "PATCH_FILE", conflicts_with = "patch")]
+    pub modify: Option<std::path::PathBuf>,
 
     /// Emit the full WhatIfResult as JSON instead of the human-readable diff.
     #[arg(long)]
@@ -99,18 +97,28 @@ impl From<PatchInput> for WhatIfPatch {
     }
 }
 
-pub async fn run(args: &WhatIfArgs) -> Result<()> {
-    let network = NetworkConfig::for_network(
-        args.network
-            .parse()
-            .with_context(|| format!("invalid network {:?}", args.network))?,
-    );
-
+pub async fn run(args: &WhatIfArgs, network: &NetworkConfig) -> Result<()> {
     let tx_hash = normalise_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
-    let patches: Vec<WhatIfPatch> = args
-        .patch
+    let mut raw_patches = args.patch.clone();
+    if let Some(path) = &args.modify {
+        let contents = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read patch file {}", path.display()))?;
+        let value: serde_json::Value = serde_json::from_str(&contents)
+            .with_context(|| format!("patch file {} is not valid JSON", path.display()))?;
+        match value {
+            serde_json::Value::Array(items) => {
+                raw_patches.extend(items.into_iter().map(|item| item.to_string()));
+            }
+            other => raw_patches.push(other.to_string()),
+        }
+    }
+    if raw_patches.is_empty() {
+        anyhow::bail!("at least one --patch or --modify is required");
+    }
+
+    let patches: Vec<WhatIfPatch> = raw_patches
         .iter()
         .enumerate()
         .map(|(i, raw)| {
@@ -128,7 +136,7 @@ pub async fn run(args: &WhatIfArgs) -> Result<()> {
         patches.len()
     );
 
-    let result = simulate_whatif(&tx_hash, &patches, &network)
+    let result = simulate_whatif(&tx_hash, &patches, network)
         .await
         .with_context(|| format!("what-if simulation failed for {tx_hash}"))?;
 

@@ -22,12 +22,6 @@ pub struct ReplayArgs {
     #[arg(value_name = "TX_HASH")]
     pub tx_hash: String,
 
-    /// Network to fetch the transaction from.
-    ///
-    /// Accepts `mainnet`, `testnet`, `futurenet`, `local`, or a custom RPC URL.
-    #[arg(long, short = 'n', default_value = "testnet", value_name = "NETWORK")]
-    pub network: String,
-
     /// After replaying, open the interactive TUI debugger (requires a TTY).
     #[arg(long)]
     pub interactive: bool,
@@ -38,13 +32,7 @@ pub struct ReplayArgs {
     pub json: bool,
 }
 
-pub async fn run(args: &ReplayArgs) -> Result<()> {
-    let network = NetworkConfig::for_network(
-        args.network
-            .parse()
-            .with_context(|| format!("invalid network {:?}", args.network))?,
-    );
-
+pub async fn run(args: &ReplayArgs, network: &NetworkConfig) -> Result<()> {
     let tx_hash = normalise_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
@@ -55,7 +43,7 @@ pub async fn run(args: &ReplayArgs) -> Result<()> {
         network.network
     );
 
-    let trace = replay_transaction(&tx_hash, &network)
+    let trace = replay_transaction(&tx_hash, network)
         .await
         .with_context(|| format!("failed to replay transaction {tx_hash}"))?;
 
