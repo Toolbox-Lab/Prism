@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/cli",
     "crates/core",
     "crates/wasm",
 ]
@@ -69,6 +70,7 @@ sha2 = "0.10"
 
 # CLI Framework & Output
 clap = { version = "4", features = ["derive", "env", "color"] }
+clap_complete = "4"
 anyhow = "1"
 thiserror = "1"
 colored = "2"
