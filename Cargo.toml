@@ -4,6 +4,7 @@ members = [
     "crates/core",
     "crates/cli",
     "crates/wasm",
+    "crates/cli",
 ]
 
 [workspace.lints.rust]

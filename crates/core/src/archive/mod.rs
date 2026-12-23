@@ -14,48 +14,9 @@ const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY_MS: u64 = 100;
 const RETRY_MAX_DELAY_MS: u64 = 5_000;
 
-/// Derive the [`LedgerKey`] that identifies a [`LedgerEntry`].
-fn ledger_key_from_entry(entry: &LedgerEntry) -> LedgerKey {
-    match &entry.data {
-        LedgerEntryData::Account(a) => LedgerKey::Account(LedgerKeyAccount {
-            account_id: a.account_id.clone(),
-        }),
-        LedgerEntryData::Trustline(t) => LedgerKey::Trustline(LedgerKeyTrustLine {
-            account_id: t.account_id.clone(),
-            asset: t.asset.clone(),
-        }),
-        LedgerEntryData::Offer(o) => LedgerKey::Offer(LedgerKeyOffer {
-            seller_id: o.seller_id.clone(),
-            offer_id: o.offer_id,
-        }),
-        LedgerEntryData::Data(d) => LedgerKey::Data(LedgerKeyData {
-            account_id: d.account_id.clone(),
-            data_name: d.data_name.clone(),
-        }),
-        LedgerEntryData::ClaimableBalance(c) => {
-            LedgerKey::ClaimableBalance(LedgerKeyClaimableBalance {
-                balance_id: c.balance_id.clone(),
-            })
-        }
-        LedgerEntryData::LiquidityPool(l) => LedgerKey::LiquidityPool(LedgerKeyLiquidityPool {
-            liquidity_pool_id: l.liquidity_pool_id.clone(),
-        }),
-        LedgerEntryData::ContractData(c) => LedgerKey::ContractData(LedgerKeyContractData {
-            contract: c.contract.clone(),
-            key: c.key.clone(),
-            durability: c.durability,
-        }),
-        LedgerEntryData::ContractCode(c) => LedgerKey::ContractCode(LedgerKeyContractCode {
-            hash: c.hash.clone(),
-        }),
-        LedgerEntryData::ConfigSetting(c) => LedgerKey::ConfigSetting(LedgerKeyConfigSetting {
-            config_setting_id: c.discriminant(),
-        }),
-        LedgerEntryData::Ttl(t) => LedgerKey::Ttl(LedgerKeyTtl {
-            key_hash: t.key_hash.clone(),
-        }),
-    }
-}
+const MAX_RETRIES: u32 = 3;
+const RETRY_BASE_DELAY_MS: u64 = 100;
+const RETRY_MAX_DELAY_MS: u64 = 5_000;
 
 #[derive(Debug)]
 pub struct ArchiveClient {
@@ -111,7 +72,10 @@ fn format_archive_path_for(
     let sub_dir = format!("{}/{}/{}", &hex[0..2], &hex[2..4], &hex[4..6]);
     let cat = category.as_str();
     if category.is_xdr() {
-        format!("{cat}/{sub_dir}/{cat}-{hex}.xdr.{}", compression.extension())
+        format!(
+            "{cat}/{sub_dir}/{cat}-{hex}.xdr.{}",
+            compression.extension()
+        )
     } else {
         format!("{cat}/{sub_dir}/{cat}-{hex}.json")
     }
@@ -183,12 +147,14 @@ impl CompressionFormat {
                 let mut decoder = flate2::write::GzDecoder::new(&mut decompressed);
                 let mut result = Ok(());
                 loop {
-                    let chunk = response.chunk().await.map_err(|e| {
-                        ArchiveErrorKind::FetchFailed {
-                            file: file_name.to_string(),
-                            reason: format!("failed to read response chunk: {e}"),
-                        }
-                    })?;
+                    let chunk =
+                        response
+                            .chunk()
+                            .await
+                            .map_err(|e| ArchiveErrorKind::FetchFailed {
+                                file: file_name.to_string(),
+                                reason: format!("failed to read response chunk: {e}"),
+                            })?;
                     let Some(chunk) = chunk else { break };
                     if let Err(e) = decoder.write_all(&chunk) {
                         result = Err(e);
@@ -204,12 +170,14 @@ impl CompressionFormat {
                 let mut decoder = xz2::write::XzDecoder::new(&mut decompressed);
                 let mut result = Ok(());
                 loop {
-                    let chunk = response.chunk().await.map_err(|e| {
-                        ArchiveErrorKind::FetchFailed {
-                            file: file_name.to_string(),
-                            reason: format!("failed to read response chunk: {e}"),
-                        }
-                    })?;
+                    let chunk =
+                        response
+                            .chunk()
+                            .await
+                            .map_err(|e| ArchiveErrorKind::FetchFailed {
+                                file: file_name.to_string(),
+                                reason: format!("failed to read response chunk: {e}"),
+                            })?;
                     let Some(chunk) = chunk else { break };
                     if let Err(e) = decoder.write_all(&chunk) {
                         result = Err(e);
@@ -243,7 +211,11 @@ fn is_retryable(error: &ArchiveErrorKind) -> bool {
 
 fn retry_delay(attempt: u32) -> Duration {
     let shift = attempt.min(16);
-    Duration::from_millis(RETRY_BASE_DELAY_MS.saturating_mul(1u64 << shift).min(RETRY_MAX_DELAY_MS))
+    Duration::from_millis(
+        RETRY_BASE_DELAY_MS
+            .saturating_mul(1u64 << shift)
+            .min(RETRY_MAX_DELAY_MS),
+    )
 }
 
 async fn fetch_and_decompress_once(
@@ -667,56 +639,6 @@ fn format_bucket_path(hash: &str) -> String {
         &hash[2..4],
         &hash[4..6]
     )
-}
-
-fn ledger_entry_key(entry: &stellar_xdr::curr::LedgerEntry) -> LedgerKey {
-    use stellar_xdr::curr::{
-        ConfigSettingEntry, LedgerEntryData, LedgerKeyAccount, LedgerKeyClaimableBalance,
-        LedgerKeyContractCode, LedgerKeyContractData, LedgerKeyData, LedgerKeyLiquidityPool,
-        LedgerKeyOffer, LedgerKeyTrustLine, LedgerKeyTtl,
-    };
-
-    match &entry.data {
-        LedgerEntryData::Account(e) => LedgerKey::Account(LedgerKeyAccount {
-            account_id: e.account_id.clone(),
-        }),
-        LedgerEntryData::Trustline(e) => LedgerKey::Trustline(LedgerKeyTrustLine {
-            account_id: e.account_id.clone(),
-            asset: e.asset.clone(),
-        }),
-        LedgerEntryData::Offer(e) => LedgerKey::Offer(LedgerKeyOffer {
-            seller_id: e.seller_id.clone(),
-            offer_id: e.offer_id,
-        }),
-        LedgerEntryData::Data(e) => LedgerKey::Data(LedgerKeyData {
-            account_id: e.account_id.clone(),
-            data_name: e.data_name.clone(),
-        }),
-        LedgerEntryData::ClaimableBalance(e) => {
-            LedgerKey::ClaimableBalance(LedgerKeyClaimableBalance {
-                balance_id: e.balance_id.clone(),
-            })
-        }
-        LedgerEntryData::LiquidityPool(e) => LedgerKey::LiquidityPool(LedgerKeyLiquidityPool {
-            liquidity_pool_id: e.liquidity_pool_id.clone(),
-        }),
-        LedgerEntryData::ContractData(e) => LedgerKey::ContractData(LedgerKeyContractData {
-            contract: e.contract.clone(),
-            key: e.key.clone(),
-            durability: e.durability,
-        }),
-        LedgerEntryData::ContractCode(e) => LedgerKey::ContractCode(LedgerKeyContractCode {
-            hash: e.hash.clone(),
-        }),
-        LedgerEntryData::ConfigSetting(e) => {
-            LedgerKey::ConfigSetting(stellar_xdr::curr::LedgerKeyConfigSetting {
-                config_setting_id: ConfigSettingEntry::discriminant(e),
-            })
-        }
-        LedgerEntryData::Ttl(e) => LedgerKey::Ttl(LedgerKeyTtl {
-            key_hash: e.key_hash.clone(),
-        }),
-    }
 }
 
 /// Parses RFC 5531 record-marked XDR entries of type `T`.
@@ -1661,15 +1583,14 @@ mod tests {
         let paths = Arc::new(Mutex::new(Vec::new()));
         let payload = gzip_compress(b"ledger-only");
         let payload_clone = payload.clone();
-        let (url, _handle) =
-            start_recording_mock_server(paths.clone(), move |path| {
-                if path.contains("ledger-") {
-                    (200, payload_clone.clone())
-                } else {
-                    (404, Vec::new())
-                }
-            })
-            .await;
+        let (url, _handle) = start_recording_mock_server(paths.clone(), move |path| {
+            if path.contains("ledger-") {
+                (200, payload_clone.clone())
+            } else {
+                (404, Vec::new())
+            }
+        })
+        .await;
 
         let config = NetworkConfig::custom("test", "", "").with_archive_urls(vec![url]);
         let client = ArchiveClient::new(&config).unwrap();
