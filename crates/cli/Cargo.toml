@@ -1,0 +1,17 @@
+[lints]
+workspace = true
+
+[package]
+name = "grat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line interface for Grat — Soroban Transaction Debugger"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+crossterm = { workspace = true }
+grat-core = { workspace = true }
+ratatui = { workspace = true }
+tokio = { workspace = true }
