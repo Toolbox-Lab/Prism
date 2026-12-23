@@ -51,7 +51,7 @@ pub struct WhatIfArgs {
 
 /// Thin wrapper around the `type`-discriminated JSON representation that lets
 /// callers write `{"type":"ModifyArgument",...}` without a Rust enum tag.
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(tag = "type")]
 enum PatchInput {
     ModifyArgument {
