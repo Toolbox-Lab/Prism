@@ -36,12 +36,6 @@ pub struct ExportArgs {
     #[arg(value_name = "TX_HASH")]
     pub tx_hash: String,
 
-    /// Network the transaction was submitted to.
-    ///
-    /// Accepts `mainnet`, `testnet`, `futurenet`, `local`, or a custom RPC URL.
-    #[arg(long, short = 'n', default_value = "testnet", value_name = "NETWORK")]
-    pub network: String,
-
     /// Whether the transaction succeeded or failed on-chain.
     ///
     /// This controls the assertion inside the generated Rust test.
@@ -93,37 +87,32 @@ pub enum OutputFormat {
     Trace,
 }
 
-pub async fn run(args: &ExportArgs) -> Result<()> {
-    let network = NetworkConfig::for_network(
-        args.network
-            .parse()
-            .with_context(|| format!("invalid network {:?}", args.network))?,
-    );
-
+pub async fn run(
+    args: &ExportArgs,
+    network: &NetworkConfig,
+    _output_format: &str,
+    quiet: &bool,
+) -> Result<()> {
     let tx_hash = normalize_tx_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
-    eprintln!(
-        "{} exporting {} from {} as {:?}…",
-        "→".cyan(),
-        tx_hash.dimmed(),
-        network.network,
-        args.format
-    );
+    if !*quiet {
+        eprintln!(
+            "{} exporting {} from {} as {:?}…",
+            "→".cyan(),
+            tx_hash.dimmed(),
+            network.network,
+            args.format
+        );
+    }
 
     match args.format {
-        OutputFormat::Rust | OutputFormat::Json => {
-            run_rust_or_json(args, &tx_hash, &network).await
-        }
-        OutputFormat::Trace => run_trace(args, &tx_hash, &network).await,
+        OutputFormat::Rust | OutputFormat::Json => run_rust_or_json(args, &tx_hash, network).await,
+        OutputFormat::Trace => run_trace(args, &tx_hash, network).await,
     }
 }
 
-async fn run_rust_or_json(
-    args: &ExportArgs,
-    tx_hash: &str,
-    network: &NetworkConfig,
-) -> Result<()> {
+async fn run_rust_or_json(args: &ExportArgs, tx_hash: &str, network: &NetworkConfig) -> Result<()> {
     let ledger_state = reconstruct_state(tx_hash, network)
         .await
         .with_context(|| format!("failed to reconstruct ledger state for {tx_hash}"))?;
