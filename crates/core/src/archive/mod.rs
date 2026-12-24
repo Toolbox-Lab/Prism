@@ -6,13 +6,9 @@ use std::time::Duration;
 use stellar_xdr::curr::{
     BucketEntry, LedgerEntry, LedgerEntryData, LedgerHeader, LedgerHeaderHistoryEntry, LedgerKey,
     LedgerKeyAccount, LedgerKeyClaimableBalance, LedgerKeyConfigSetting, LedgerKeyContractCode,
-    LedgerKeyContractData, LedgerKeyData, LedgerKeyLiquidityPool, LedgerKeyOffer, LedgerKeyTrustLine,
-    LedgerKeyTtl, Limited, Limits, ReadXdr, TransactionHistoryEntry, WriteXdr,
+    LedgerKeyContractData, LedgerKeyData, LedgerKeyLiquidityPool, LedgerKeyOffer,
+    LedgerKeyTrustLine, LedgerKeyTtl, Limited, Limits, ReadXdr, TransactionHistoryEntry, WriteXdr,
 };
-
-const MAX_RETRIES: u32 = 3;
-const RETRY_BASE_DELAY_MS: u64 = 100;
-const RETRY_MAX_DELAY_MS: u64 = 5_000;
 
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY_MS: u64 = 100;
@@ -407,12 +403,11 @@ impl ArchiveClient {
                 reason: format!("ledger key must be base64 encoded XDR: {e}"),
             })?;
         let mut key_input = Limited::new(key_bytes.as_slice(), Limits::none());
-        let wanted_key = LedgerKey::read_xdr(&mut key_input).map_err(|e| {
-            ArchiveErrorKind::MalformedXdr {
+        let wanted_key =
+            LedgerKey::read_xdr(&mut key_input).map_err(|e| ArchiveErrorKind::MalformedXdr {
                 file: file.clone(),
                 reason: format!("failed to decode ledger key: {e}"),
-            }
-        })?;
+            })?;
         if !key_input.inner.is_empty() {
             return Err(ArchiveErrorKind::MalformedXdr {
                 file,

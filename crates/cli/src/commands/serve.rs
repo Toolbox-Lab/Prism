@@ -3,6 +3,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path, State,
     },
+    http::StatusCode,
     response::{Html, IntoResponse},
     routing::get,
     Router,
@@ -41,6 +42,10 @@ pub enum TraceStreamMessage {
         memory_used: u64,
         cpu_limit: u64,
         memory_limit: u64,
+        read_bytes: u64,
+        read_limit: u64,
+        write_bytes: u64,
+        write_limit: u64,
     },
     StateDiffEntry {
         key: String,
@@ -77,24 +82,25 @@ pub async fn run(args: ServeArgs, network: &NetworkConfig) -> anyhow::Result<()>
         .with_state(Arc::clone(&network));
 
     let static_dir = get_static_assets_path();
-    let static_service = if static_dir.exists() {
+    let base_router = Router::new()
+        .nest("/api", api_router)
+        .route("/ws", get(ws_handler))
+        .layer(TraceLayer::new_for_http());
+    let app = if static_dir.exists() {
         tracing::info!("Serving web app from {}", static_dir.display());
-        ServeDir::new(static_dir)
+        base_router
+            .fallback_service(ServeDir::new(static_dir))
+            .with_state(Arc::clone(&network))
     } else {
         tracing::warn!(
             "Web app assets not found at {}. Serving placeholder.",
             static_dir.display()
         );
-        ServeDir::new(".")
+        base_router
+            .route("/", get(index_handler))
+            .fallback(get(assets_not_found))
+            .with_state(Arc::clone(&network))
     };
-
-    let app = Router::new()
-        .route("/", get(index_handler))
-        .nest("/api", api_router)
-        .route("/ws", get(ws_handler))
-        .fallback_service(static_service)
-        .layer(TraceLayer::new_for_http())
-        .with_state(Arc::clone(&network));
 
     println!("🚀 Grat instrumentation server starting...");
     println!("   URL: http://{addr}");
@@ -106,6 +112,13 @@ pub async fn run(args: ServeArgs, network: &NetworkConfig) -> anyhow::Result<()>
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+async fn assets_not_found() -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        "Web app assets are not installed. Run the web build to serve the dashboard.",
+    )
 }
 
 async fn index_handler() -> Html<&'static str> {
@@ -168,10 +181,26 @@ async fn handle_ws_connection(socket: WebSocket, network: Arc<NetworkConfig>) {
                     let _ = stream_trace_replay(&tx_hash, &network, tx, resume_from).await;
                 });
 
-                while let Ok(update) = rx.recv().await {
-                    let json = serde_json::to_string(&update).unwrap();
-                    if sender.send(Message::Text(json)).await.is_err() {
-                        break;
+                loop {
+                    match rx.recv().await {
+                        Ok(update) => {
+                            let json = serde_json::to_string(&update).unwrap();
+                            if sender.send(Message::Text(json)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            let error = TraceStreamMessage::TraceError {
+                                error: format!(
+                                    "Trace stream lagged by {skipped} messages; trace is incomplete"
+                                ),
+                            };
+                            if let Ok(json) = serde_json::to_string(&error) {
+                                let _ = sender.send(Message::Text(json)).await;
+                            }
+                            break;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
             }
@@ -201,10 +230,6 @@ async fn stream_trace_replay(
     sender: tokio::sync::broadcast::Sender<TraceStreamMessage>,
     resume_from: Option<usize>,
 ) -> anyhow::Result<()> {
-    use std::time::Instant;
-
-    let start = Instant::now();
-
     let _ = sender.send(TraceStreamMessage::TraceStarted {
         tx_hash: tx_hash.to_string(),
         ledger_sequence: 0,
@@ -226,6 +251,7 @@ async fn stream_trace_replay(
     });
 
     let trace_id = grat_core::types::trace::TraceId::new();
+    let start = std::time::Instant::now();
     let result =
         match grat_core::replay::sandbox::execute_with_tracing(&ledger_state, tx_hash, trace_id)
             .await
@@ -239,15 +265,22 @@ async fn stream_trace_replay(
             }
         };
 
-    let mut node_count = 0;
+    let state_diff = grat_core::replay::differ::compute_diff(&ledger_state, &result)?;
+    let profile = grat_core::replay::profiler::generate_profile(
+        &result,
+        &state_diff,
+        ledger_state.invocation.limits.clone(),
+    )?;
+
+    let mut node_count = 0usize;
     for (idx, event) in result.events.iter().enumerate() {
+        node_count += 1;
         // Fast-forward: when the client resumes after a disconnect it tells us the
         // last node index it already received. Skip re-broadcasting those nodes so
         // the resumed stream contains only unseen trace data (no duplication, no
-        // wasted bandwidth). `node_count` still advances so totals stay accurate.
+        // wasted bandwidth).
         if let Some(cursor) = resume_from {
             if idx <= cursor {
-                node_count += 1;
                 continue;
             }
         }
@@ -259,22 +292,23 @@ async fn stream_trace_replay(
             path: vec![idx],
         });
 
-        node_count += 1;
-
         if idx % 10 == 0 {
             let _ = sender.send(TraceStreamMessage::ResourceUpdate {
                 trace_id: result.trace_id.0.clone(),
-                cpu_used: result.total_cpu,
-                memory_used: result.total_memory,
-                cpu_limit: 100_000_000,
-                memory_limit: 40 * 1024 * 1024,
+                cpu_used: profile.total_cpu,
+                memory_used: profile.total_memory,
+                cpu_limit: profile.cpu_limit,
+                memory_limit: profile.memory_limit,
+                read_bytes: profile.total_read_bytes,
+                read_limit: profile.read_limit,
+                write_bytes: profile.total_write_bytes,
+                write_limit: profile.write_limit,
             });
         }
 
         tokio::time::sleep(tokio::time::Duration::from_millis(5)).await;
     }
 
-    let state_diff = grat_core::replay::differ::compute_diff(&ledger_state, &result)?;
     for entry in &state_diff.entries {
         let _ = sender.send(TraceStreamMessage::StateDiffEntry {
             key: entry.key.clone(),

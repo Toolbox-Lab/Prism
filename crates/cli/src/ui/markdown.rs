@@ -156,7 +156,10 @@ impl RenderEngine {
                     styled(Style::new().reversed()),
                 ));
             }
-            Event::SoftBreak | Event::InlineMath(_) | Event::DisplayMath(_) => {}
+            Event::SoftBreak => {
+                self.push_inline_piece(Piece::new(" ".to_string(), None));
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) => {}
             Event::HardBreak => {
                 self.push_inline_piece(Piece::new("\n".to_string(), None));
             }
@@ -466,9 +469,8 @@ impl RenderEngine {
     }
 
     fn push_inline_style(&mut self, apply: impl FnOnce(Style) -> Style) {
-        let base = self.current_inline_style();
-        let next = base.map_or_else(Style::new, apply);
-        self.inline_stack.push(styled(next));
+        let base = self.current_inline_style().unwrap_or_else(Style::new);
+        self.inline_stack.push(styled(apply(base)));
     }
 
     fn pop_inline_style(&mut self) {
@@ -674,23 +676,21 @@ impl RenderEngine {
 /// Splits a text run into word and whitespace pieces, each tagged with the
 /// currently active inline style.
 fn push_words(pieces: &mut Vec<Piece>, text: &str, style: Option<Style>) {
+    if text.is_empty() {
+        return;
+    }
+
     let mut start = 0;
+    let mut current_whitespace: Option<bool> = None;
     for (index, ch) in text.char_indices() {
-        if !ch.is_whitespace() {
-            continue;
-        }
-        if index > start {
-            pieces.push(Piece::new(text[start..index].to_string(), style));
-        }
-        let mut end = index + ch.len_utf8();
-        while let Some(next) = text[end..].chars().next() {
-            if !next.is_whitespace() {
-                break;
+        let is_whitespace = ch.is_whitespace();
+        if let Some(previous) = current_whitespace {
+            if previous != is_whitespace {
+                pieces.push(Piece::new(text[start..index].to_string(), style));
+                start = index;
             }
-            end += next.len_utf8();
         }
-        pieces.push(Piece::new(text[index..end].to_string(), style));
-        start = end;
+        current_whitespace = Some(is_whitespace);
     }
     if start < text.len() {
         pieces.push(Piece::new(text[start..].to_string(), style));
@@ -758,6 +758,7 @@ fn detect_terminal_width() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::theme::test_support::ColorFlagGuard;
 
     fn strip_ansi(text: &str) -> String {
         let mut out = String::new();
@@ -786,6 +787,7 @@ mod tests {
 
     #[test]
     fn renders_headings_and_emphasis() {
+        let _colors = ColorFlagGuard::set(true);
         let out = render_plain("# Title\n\nSome **bold** and *italic* and ~~struck~~ text.");
         assert!(out.contains("Title"), "heading text missing: {out:?}");
         assert!(
@@ -916,9 +918,8 @@ mod tests {
 
     #[test]
     fn colors_can_be_disabled() {
-        theme::set_color_enabled(false);
+        let _colors = ColorFlagGuard::set(false);
         let out = render("# Heading\n\nSome **bold** text.");
-        theme::set_color_enabled(true);
         assert!(!out.contains('\u{1b}'), "expected no ANSI codes: {out:?}");
         assert!(out.contains("Heading"));
         assert!(out.contains("Some bold text."));
@@ -969,6 +970,7 @@ mod tests {
 
     #[test]
     fn heading_levels_produce_style_codes() {
+        let _colors = ColorFlagGuard::set(true);
         let out = render("# One\n\n## Two\n\n### Three");
         assert!(out.contains("\u{1b}["), "headings not styled: {out:?}");
         assert!(out.contains("One"));

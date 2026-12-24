@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
 use crate::output::theme::ColorPalette;
-use grat_core::types::report::{DiagnosticReport, FeeBreakdown, RootCause, TransactionContext};
+use grat_core::types::report::{
+    DiagnosticReport, FeeBreakdown, RootCause, Severity, TransactionContext,
+};
 use grat_core::types::trace::ResourceProfile;
 use tabled::{Table, Tabled};
 
@@ -51,7 +53,7 @@ impl<'a> SectionHeader<'a> {
     }
 }
 
-/// Displays transaction errors with a bold red border and categorical labels.
+/// Displays transaction errors with a severity-aware border and categorical labels.
 pub struct ErrorCard<'a> {
     report: &'a DiagnosticReport,
 }
@@ -75,11 +77,17 @@ impl<'a> ErrorCard<'a> {
             + 4;
         let border = "█".repeat(max_width);
 
-        let border_colored = palette.error_text(&border);
-        let category_colored = palette.error_text(&category_badge);
-        let error_colored = palette.error_text(&error_line);
+        let paint_tone = |text: &str| match self.report.severity {
+            Severity::Info => palette.success_text(text),
+            Severity::Warning => palette.warning_text(text),
+            Severity::Error | Severity::Fatal => palette.error_text(text),
+        };
+
+        let border_colored = paint_tone(&border);
+        let category_colored = paint_tone(&category_badge);
+        let error_colored = paint_tone(&error_line);
         let summary_colored = palette.accent_text(&self.report.summary);
-        let bar = palette.error_text("█");
+        let bar = paint_tone("█");
 
         output.push_str(&format!("{border_colored}\n"));
         output.push_str(&format!("{bar} {category_colored}\n"));
@@ -170,11 +178,12 @@ impl BudgetBar {
     }
 
     pub fn render(&self) -> String {
-        let pct = if self.limit > 0 {
-            (self.used as f64 / self.limit as f64).min(1.0)
+        let actual_ratio = if self.limit > 0 {
+            self.used as f64 / self.limit as f64
         } else {
             0.0
         };
+        let pct = actual_ratio.min(1.0);
 
         let filled = (pct * BAR_WIDTH as f64).round() as usize;
         let empty = BAR_WIDTH.saturating_sub(filled);
@@ -189,15 +198,61 @@ impl BudgetBar {
             palette.success_text(&bar_str)
         };
 
+        let limit_display = if self.limit > 0 {
+            self.limit.to_string()
+        } else {
+            "n/a".to_string()
+        };
+        let percentage_display = if self.limit > 0 {
+            format!("{:.0}%", actual_ratio * 100.0)
+        } else {
+            "n/a".to_string()
+        };
+
         format!(
-            "{:<6} [{}] {}/{} ({:.0}%)",
-            self.label,
-            colored_bar,
-            self.used,
-            self.limit,
-            pct * 100.0
+            "{:<6} [{}] {}/{} ({})",
+            self.label, colored_bar, self.used, limit_display, percentage_display
         )
     }
+}
+
+#[derive(Tabled)]
+struct HostCallRow {
+    #[tabled(rename = "Host Call")]
+    host_call: String,
+    #[tabled(rename = "Calls")]
+    calls: u64,
+    #[tabled(rename = "CPU")]
+    cpu: String,
+    #[tabled(rename = "CPU %")]
+    cpu_percentage: String,
+    #[tabled(rename = "Memory")]
+    memory: String,
+    #[tabled(rename = "Mem %")]
+    memory_percentage: String,
+}
+
+/// Ranked table of the host functions that consumed the most CPU, with each
+/// host function aggregated across every call site.
+pub fn render_host_call_table(profile: &ResourceProfile) -> String {
+    if profile.hotspots.is_empty() {
+        return String::new();
+    }
+
+    let rows: Vec<HostCallRow> = profile
+        .hotspots
+        .iter()
+        .map(|hotspot| HostCallRow {
+            host_call: hotspot.location.clone(),
+            calls: hotspot.call_count,
+            cpu: hotspot.cpu_instructions.to_string(),
+            cpu_percentage: format!("{:.1}%", hotspot.cpu_percentage),
+            memory: hotspot.memory_bytes.to_string(),
+            memory_percentage: format!("{:.1}%", hotspot.memory_percentage),
+        })
+        .collect();
+
+    Table::new(rows).to_string()
 }
 
 fn heat_cell(intensity: f64) -> String {
@@ -386,26 +441,34 @@ impl<'a> StateDiffTable<'a> {
             .entries
             .iter()
             .map(|entry| {
-                let change = match entry.change_type {
-                    grat_core::types::trace::DiffChangeType::Created => {
-                        palette.success_text("Created")
-                    }
-                    grat_core::types::trace::DiffChangeType::Deleted => {
-                        palette.error_text("Deleted")
-                    }
-                    grat_core::types::trace::DiffChangeType::Updated => {
-                        palette.warning_text("Updated")
-                    }
-                    grat_core::types::trace::DiffChangeType::Unchanged => {
-                        palette.muted_text("Unchanged")
-                    }
+                let (change, old_value, new_value) = match entry.change_type {
+                    grat_core::types::trace::DiffChangeType::Created => (
+                        palette.success_text("Created"),
+                        palette.muted_text("-"),
+                        palette.success_text(entry.after.as_deref().unwrap_or("-")),
+                    ),
+                    grat_core::types::trace::DiffChangeType::Deleted => (
+                        palette.error_text("Deleted"),
+                        palette.error_text(entry.before.as_deref().unwrap_or("-")),
+                        palette.muted_text("-"),
+                    ),
+                    grat_core::types::trace::DiffChangeType::Updated => (
+                        palette.warning_text("Updated"),
+                        palette.warning_text(entry.before.as_deref().unwrap_or("-")),
+                        palette.warning_text(entry.after.as_deref().unwrap_or("-")),
+                    ),
+                    grat_core::types::trace::DiffChangeType::Unchanged => (
+                        palette.muted_text("Unchanged"),
+                        palette.muted_text(entry.before.as_deref().unwrap_or("-")),
+                        palette.muted_text(entry.after.as_deref().unwrap_or("-")),
+                    ),
                 };
 
                 DiffRow {
                     key: entry.key.clone(),
                     change,
-                    old_value: entry.before.clone().unwrap_or_else(|| "-".to_string()),
-                    new_value: entry.after.clone().unwrap_or_else(|| "-".to_string()),
+                    old_value,
+                    new_value,
                 }
             })
             .collect();
@@ -545,6 +608,32 @@ mod tests {
     }
 
     #[test]
+    fn budget_bar_renders_not_available_when_limit_is_unknown() {
+        let rendered = BudgetBar::new("CPU", 123, 0).render();
+        assert!(rendered.contains("n/a"));
+        assert!(rendered.contains("123"));
+    }
+
+    #[test]
+    fn host_call_table_renders_calls_and_percentages() {
+        let profile = make_profile(vec![ResourceHotspot {
+            location: "storage_get".to_string(),
+            call_count: 42,
+            cpu_instructions: 800_000,
+            cpu_percentage: 80.0,
+            memory_bytes: 300_000,
+            memory_percentage: 30.0,
+        }]);
+
+        let rendered = render_host_call_table(&profile);
+        assert!(rendered.contains("Host Call"));
+        assert!(rendered.contains("storage_get"));
+        assert!(rendered.contains("42"));
+        assert!(rendered.contains("80.0%"));
+        assert!(rendered.contains("30.0%"));
+    }
+
+    #[test]
     fn error_card_renders_basic_error() {
         let report = create_test_report();
         let rendered = render_error_card(&report);
@@ -654,5 +743,56 @@ mod tests {
         assert!(output.contains("Total Charged Fee:"));
         assert!(output.contains("150 stroops"));
         assert!(output.contains("Refundable Resource Fee:"));
+    }
+
+    #[test]
+    fn render_state_diff_table_with_entries() {
+        use grat_core::types::trace::{DiffChangeType, LedgerEntryDiff, StateDiff};
+
+        let diff = StateDiff {
+            entries: vec![
+                LedgerEntryDiff {
+                    key: "ContractData:key1".to_string(),
+                    before: None,
+                    after: Some("Value1".to_string()),
+                    change_type: DiffChangeType::Created,
+                },
+                LedgerEntryDiff {
+                    key: "ContractData:key2".to_string(),
+                    before: Some("OldValue2".to_string()),
+                    after: Some("NewValue2".to_string()),
+                    change_type: DiffChangeType::Updated,
+                },
+                LedgerEntryDiff {
+                    key: "ContractData:key3".to_string(),
+                    before: Some("OldValue3".to_string()),
+                    after: None,
+                    change_type: DiffChangeType::Deleted,
+                },
+            ],
+        };
+
+        let rendered = render_state_diff_table(&diff);
+        assert!(rendered.contains("ContractData:key1"));
+        assert!(rendered.contains("ContractData:key2"));
+        assert!(rendered.contains("ContractData:key3"));
+        assert!(rendered.contains("Created"));
+        assert!(rendered.contains("Updated"));
+        assert!(rendered.contains("Deleted"));
+        assert!(rendered.contains("Value1"));
+        assert!(rendered.contains("NewValue2"));
+        assert!(rendered.contains("OldValue3"));
+    }
+
+    #[test]
+    fn render_state_diff_table_empty() {
+        use grat_core::types::trace::StateDiff;
+
+        let diff = StateDiff {
+            entries: Vec::new(),
+        };
+
+        let rendered = render_state_diff_table(&diff);
+        assert!(rendered.is_empty());
     }
 }

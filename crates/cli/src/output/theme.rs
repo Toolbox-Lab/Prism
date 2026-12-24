@@ -12,6 +12,72 @@ pub fn colors_enabled() -> bool {
     COLOR_ENABLED.load(Ordering::Relaxed)
 }
 
+/// Decide whether colored output should be used. `--no-color` and the
+/// `NO_COLOR` environment variable (https://no-color.org) both disable it.
+pub fn resolve_color_enabled(no_color_flag: bool) -> bool {
+    color_enabled_for(no_color_flag, std::env::var_os("NO_COLOR").as_deref())
+}
+
+fn color_enabled_for(no_color_flag: bool, no_color_env: Option<&std::ffi::OsStr>) -> bool {
+    if no_color_flag {
+        return false;
+    }
+    !matches!(no_color_env, Some(v) if !v.is_empty())
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{colors_enabled, set_color_enabled};
+    use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard};
+
+    static COLOR_FLAG_LOCK: Mutex<()> = Mutex::new(());
+    thread_local! {
+        static HOLDS_COLOR_LOCK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Serializes tests that read or change the process-wide color flag and
+    /// restores the previous value on drop. Nested guards on the same thread
+    /// reuse the already-held lock.
+    pub(crate) struct ColorFlagGuard {
+        previous: bool,
+        lock: Option<MutexGuard<'static, ()>>,
+        owns_lock: bool,
+    }
+
+    impl ColorFlagGuard {
+        pub(crate) fn set(enabled: bool) -> Self {
+            let already_held = HOLDS_COLOR_LOCK.with(Cell::get);
+            let lock = if already_held {
+                None
+            } else {
+                let guard = COLOR_FLAG_LOCK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                HOLDS_COLOR_LOCK.with(|held| held.set(true));
+                Some(guard)
+            };
+            let previous = colors_enabled();
+            set_color_enabled(enabled);
+            Self {
+                previous,
+                lock,
+                owns_lock: !already_held,
+            }
+        }
+    }
+
+    impl Drop for ColorFlagGuard {
+        fn drop(&mut self) {
+            set_color_enabled(self.previous);
+            if self.owns_lock {
+                HOLDS_COLOR_LOCK.with(|held| held.set(false));
+            }
+            self.lock.take();
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ColorPalette {
     pub error: Style,
@@ -71,50 +137,15 @@ impl ColorPalette {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, MutexGuard};
-
+    use super::test_support::ColorFlagGuard;
     use super::*;
-
-    /// Serializes every test that touches the process-wide color flag so the
-    /// tests never observe each other's flag state. Each test acquires this
-    /// lock exactly once and holds it for its whole body.
-    static COLOR_FLAG_LOCK: Mutex<()> = Mutex::new(());
-
-    fn lock_color_flag() -> MutexGuard<'static, ()> {
-        COLOR_FLAG_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 
     fn palette() -> ColorPalette {
         ColorPalette::default()
     }
 
-    /// Toggles the color flag for the lifetime of the guard and restores the
-    /// previous value on drop, even when an assertion fails. Unlike the
-    /// mutex, guards may be nested freely: the innermost guard restores the
-    /// state captured when it was created.
-    struct ColorFlagGuard {
-        previous: bool,
-    }
-
-    impl ColorFlagGuard {
-        fn set(enabled: bool) -> Self {
-            let previous = colors_enabled();
-            set_color_enabled(enabled);
-            Self { previous }
-        }
-    }
-
-    impl Drop for ColorFlagGuard {
-        fn drop(&mut self) {
-            set_color_enabled(self.previous);
-        }
-    }
-
     #[test]
     fn disabled_colors_return_raw_text_from_every_helper() {
-        let _lock = lock_color_flag();
         let _guard = ColorFlagGuard::set(false);
         let palette = palette();
 
@@ -128,7 +159,6 @@ mod tests {
 
     #[test]
     fn disabled_colors_never_emit_esc_sequences() {
-        let _lock = lock_color_flag();
         let _guard = ColorFlagGuard::set(false);
         let palette = palette();
 
@@ -154,7 +184,6 @@ mod tests {
 
     #[test]
     fn enabled_colors_restore_ansi_output_for_every_helper() {
-        let _lock = lock_color_flag();
         let _guard = ColorFlagGuard::set(true);
         let palette = palette();
 
@@ -181,7 +210,6 @@ mod tests {
 
     #[test]
     fn toggling_colors_round_trips_between_raw_and_styled_output() {
-        let _lock = lock_color_flag();
         let _outer = ColorFlagGuard::set(true);
         let palette = palette();
         assert!(colors_enabled(), "outer guard should have enabled colors");
@@ -203,7 +231,6 @@ mod tests {
 
     #[test]
     fn guard_restores_previous_flag_value_even_when_it_was_disabled() {
-        let _lock = lock_color_flag();
         let _outer = ColorFlagGuard::set(false);
 
         {
@@ -216,5 +243,14 @@ mod tests {
             !colors_enabled(),
             "inner guard should have restored the disabled state"
         );
+    }
+
+    #[test]
+    fn color_resolution_honors_flag_and_no_color_env() {
+        use std::ffi::OsStr;
+        assert!(color_enabled_for(false, None));
+        assert!(color_enabled_for(false, Some(OsStr::new(""))));
+        assert!(!color_enabled_for(true, None));
+        assert!(!color_enabled_for(false, Some(OsStr::new("1"))));
     }
 }

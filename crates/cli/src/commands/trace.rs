@@ -31,10 +31,23 @@ pub async fn run(
     progress.finish_and_clear();
 
     let output = if args.auth || args.auth_only {
-        if args.auth_only {
-            crate::output::auth_tree::render_auth_only(&trace)?
-        } else {
-            crate::output::auth_tree::render_auth_tree(&trace)?
+        match crate::output::OutputFormat::parse(output_format) {
+            crate::output::OutputFormat::Human => {
+                if args.auth_only {
+                    crate::output::auth_tree::render_auth_only(&trace)?
+                } else {
+                    crate::output::auth_tree::render_auth_tree(&trace)?
+                }
+            }
+            crate::output::OutputFormat::Json if args.auth_only => {
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "tx_hash": &trace.tx_hash,
+                    "auth_chains": &trace.auth_chains,
+                }))?
+            }
+            crate::output::OutputFormat::Json | crate::output::OutputFormat::Short => {
+                crate::output::format_trace(&trace, output_format)?
+            }
         }
     } else {
         crate::output::format_trace(&trace, output_format)?

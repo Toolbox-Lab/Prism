@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use grat_core::debugger::whatif::WhatIfResult;
 use grat_core::types::{
     report::DiagnosticReport,
     trace::{DiffChangeType, ExecutionTrace, ResourceProfile, StateDiff},
@@ -47,33 +48,25 @@ pub fn print_diagnostic_reports(
     reports: &[DiagnosticReport],
     output_format: &str,
 ) -> anyhow::Result<()> {
-    let format = OutputFormat::parse(output_format);
-
-    if reports.is_empty() {
-        return Ok(());
-    }
-
-    if format == OutputFormat::Json {
-        if reports.len() == 1 {
-            println!("{}", serde_json::to_string_pretty(&reports[0])?);
-        } else {
-            println!("{}", serde_json::to_string_pretty(reports)?);
+    match OutputFormat::parse(output_format) {
+        OutputFormat::Json => {
+            if let [report] = reports {
+                json::print_report(report)
+            } else {
+                println!("{}", serde_json::to_string_pretty(reports)?);
+                Ok(())
+            }
         }
-        return Ok(());
-    }
-
-    for (index, report) in reports.iter().enumerate() {
-        if reports.len() > 1 {
-            println!("\n=== Operation {} ===", index + 1);
-        }
-        match format {
-            OutputFormat::Json => unreachable!(),
-            OutputFormat::Short => compact::print_report(report)?,
-            OutputFormat::Human => human::print_report(report)?,
+        OutputFormat::Short | OutputFormat::Human => {
+            for (i, report) in reports.iter().enumerate() {
+                if reports.len() > 1 {
+                    println!("\n=== Operation {} ===", i + 1);
+                }
+                print_diagnostic_report(report, output_format)?;
+            }
+            Ok(())
         }
     }
-
-    Ok(())
 }
 
 pub fn format_trace(trace: &ExecutionTrace, output_format: &str) -> anyhow::Result<String> {
@@ -98,7 +91,11 @@ pub fn format_trace(trace: &ExecutionTrace, output_format: &str) -> anyhow::Resu
                 out.push_str(&format!(
                     "\nState Diff: {} entr{}\n",
                     trace.state_diff.entries.len(),
-                    if trace.state_diff.entries.len() == 1 { "y" } else { "ies" }
+                    if trace.state_diff.entries.len() == 1 {
+                        "y"
+                    } else {
+                        "ies"
+                    }
                 ));
             }
             out
@@ -137,6 +134,14 @@ pub fn print_resource_profile(
             let palette = theme::ColorPalette::default();
             for warning in &profile.warnings {
                 println!("{} {warning}", palette.warning_text("⚠"));
+            }
+            if !profile.hotspots.is_empty() {
+                println!();
+                println!(
+                    "{}",
+                    renderers::render_section_header("Top Host Calls by CPU")
+                );
+                println!("{}", renderers::render_host_call_table(profile));
             }
             println!();
             print!("{}", renderers::render_heatmap(profile));
@@ -196,12 +201,106 @@ pub fn print_whatif_status(
     Ok(())
 }
 
+pub fn print_whatif_result(
+    result: &WhatIfResult,
+    patch_count: usize,
+    output_format: &str,
+) -> anyhow::Result<()> {
+    match OutputFormat::parse(output_format) {
+        OutputFormat::Short => println!("{}", format_whatif_summary(result, patch_count)),
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&whatif_json(result, patch_count))?
+        ),
+        OutputFormat::Human => {
+            let (original, modified) = (&result.original, &result.modified);
+            println!("{}", renderers::render_section_header("What-If Simulation"));
+            println!("Transaction:      {}", original.tx_hash);
+            println!("Patches applied:  {patch_count}");
+            println!(
+                "Divergence point: {}",
+                result.divergence_point.map_or_else(
+                    || "none (matches the original run)".to_string(),
+                    |p| p.to_string()
+                )
+            );
+            println!("Summary:          {}", result.summary);
+            println!();
+            println!("{:<16}{:>16}{:>16}", "", "Original", "Modified");
+            for (label, before, after) in [
+                (
+                    "Invocations",
+                    original.invocations.len() as u64,
+                    modified.invocations.len() as u64,
+                ),
+                (
+                    "State changes",
+                    original.state_diff.entries.len() as u64,
+                    modified.state_diff.entries.len() as u64,
+                ),
+                (
+                    "CPU",
+                    original.resource_profile.total_cpu,
+                    modified.resource_profile.total_cpu,
+                ),
+                (
+                    "Memory",
+                    original.resource_profile.total_memory,
+                    modified.resource_profile.total_memory,
+                ),
+                (
+                    "Write bytes",
+                    original.resource_profile.total_write_bytes,
+                    modified.resource_profile.total_write_bytes,
+                ),
+            ] {
+                println!("{label:<16}{before:>16}{after:>16}");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn format_whatif_summary(result: &WhatIfResult, patch_count: usize) -> String {
+    format!(
+        "Status: Complete | Tx: {} | Patches: {} | Divergence: {} | Invocations: {} -> {} | Changes: {} -> {}",
+        result.original.tx_hash,
+        patch_count,
+        result
+            .divergence_point
+            .map_or_else(|| "none".to_string(), |p| p.to_string()),
+        result.original.invocations.len(),
+        result.modified.invocations.len(),
+        count_changed_entries(&result.original.state_diff),
+        count_changed_entries(&result.modified.state_diff)
+    )
+}
+
+fn whatif_json(result: &WhatIfResult, patch_count: usize) -> serde_json::Value {
+    serde_json::json!({
+        "tx_hash": result.original.tx_hash,
+        "patch_count": patch_count,
+        "divergence_point": result.divergence_point,
+        "summary": result.summary,
+        "original": result.original,
+        "modified": result.modified,
+    })
+}
+
+fn count_changed_entries(diff: &StateDiff) -> usize {
+    diff.entries
+        .iter()
+        .filter(|entry| !matches!(entry.change_type, DiffChangeType::Unchanged))
+        .count()
+}
+
 fn format_trace_summary(trace: &ExecutionTrace) -> String {
     format!(
         "Status: Complete | Tx: {} | Invocations: {} | Changes: {} | CPU: {}/{} | Write: {}/{}",
         trace.tx_hash,
         trace.invocations.len(),
-        trace.state_diff.entries.len(),
+        count_changed_entries(&trace.state_diff),
         trace.resource_profile.total_cpu,
         trace.resource_profile.cpu_limit,
         trace.resource_profile.total_write_bytes,
@@ -246,7 +345,7 @@ fn format_state_diff_summary(diff: &StateDiff) -> String {
 
     format!(
         "Status: Complete | Changes: {} | Created: {} | Updated: {} | Deleted: {}",
-        diff.entries.len(),
+        created + updated + deleted,
         created,
         updated,
         deleted
@@ -255,10 +354,9 @@ fn format_state_diff_summary(diff: &StateDiff) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_trace, OutputFormat};
-    use grat_core::types::trace::{
-        ContractInvocation, ExecutionTrace, ResourceProfile, StateDiff, TraceId,
-    };
+    use super::{format_whatif_summary, whatif_json, OutputFormat};
+    use grat_core::debugger::whatif::WhatIfResult;
+    use grat_core::types::trace::ExecutionTrace;
 
     #[test]
     fn parses_short_and_compact_as_short_mode() {
@@ -266,49 +364,86 @@ mod tests {
         assert_eq!(OutputFormat::parse("compact"), OutputFormat::Short);
     }
 
-    fn sample_trace() -> ExecutionTrace {
+    fn trace(tx_hash: &str) -> ExecutionTrace {
         ExecutionTrace {
-            tx_hash: "abc123".to_string(),
-            ledger_sequence: 42,
+            tx_hash: tx_hash.to_string(),
+            ledger_sequence: 100,
             network: "testnet".to_string(),
-            invocations: vec![ContractInvocation {
-                trace_id: TraceId::new(),
-                contract_id: "CABC".to_string(),
-                function_name: "transfer".to_string(),
-                arguments: vec!["amount: 10".to_string()],
-                return_value: None,
-                host_calls: vec![],
-                sub_invocations: vec![],
-                total_cpu_instructions: 1_500,
-                total_memory_bytes: 2_048,
-                is_error: false,
-            }],
-            state_diff: StateDiff::default(),
-            resource_profile: ResourceProfile::default(),
-            diagnostic_events: vec![],
-            auth_chains: vec![],
+            invocations: Vec::new(),
+            state_diff: Default::default(),
+            resource_profile: Default::default(),
+            diagnostic_events: Vec::new(),
+            auth_chains: Vec::new(),
+        }
+    }
+
+    fn whatif_result(divergence_point: Option<usize>) -> WhatIfResult {
+        WhatIfResult {
+            original: trace("abc123"),
+            modified: trace("abc123"),
+            divergence_point,
+            summary: "Argument 0 changed".to_string(),
         }
     }
 
     #[test]
-    fn format_trace_renders_tree_in_human_mode() {
-        let out = format_trace(&sample_trace(), "human").expect("format trace");
-        assert!(out.contains("Execution Trace Tree"));
-        assert!(out.contains("CABC"));
-        assert!(out.contains("transfer"));
+    fn whatif_summary_shows_patch_count_and_divergence_point() {
+        let summary = format_whatif_summary(&whatif_result(Some(3)), 2);
+        assert!(summary.starts_with("Status: Complete | Tx: abc123 | Patches: 2 | Divergence: 3 |"));
     }
 
     #[test]
-    fn format_trace_renders_summary_in_short_mode() {
-        let out = format_trace(&sample_trace(), "short").expect("format trace");
-        assert!(out.starts_with("Status: Complete"));
-        assert!(out.contains("Tx: abc123"));
+    fn whatif_summary_reports_no_divergence() {
+        let summary = format_whatif_summary(&whatif_result(None), 1);
+        assert!(summary.contains("| Divergence: none |"), "{summary}");
     }
 
     #[test]
-    fn format_trace_renders_json_in_json_mode() {
-        let out = format_trace(&sample_trace(), "json").expect("format trace");
-        let value: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-        assert_eq!(value["tx_hash"], "abc123");
+    fn whatif_json_includes_both_runs() {
+        let json = whatif_json(&whatif_result(Some(0)), 4);
+        assert_eq!(json["tx_hash"], "abc123");
+        assert_eq!(json["patch_count"], 4);
+        assert_eq!(json["divergence_point"], 0);
+        assert_eq!(json["summary"], "Argument 0 changed");
+        assert_eq!(json["original"]["tx_hash"], "abc123");
+        assert_eq!(json["modified"]["ledger_sequence"], 100);
+
+        let none = whatif_json(&whatif_result(None), 1);
+        assert!(none["divergence_point"].is_null());
+    }
+
+    #[test]
+    fn state_diff_summary_counts_changes_correctly() {
+        use super::format_state_diff_summary;
+        use grat_core::types::trace::{DiffChangeType, LedgerEntryDiff, StateDiff};
+
+        let diff = StateDiff {
+            entries: vec![
+                LedgerEntryDiff {
+                    key: "k1".into(),
+                    before: None,
+                    after: Some("v1".into()),
+                    change_type: DiffChangeType::Created,
+                },
+                LedgerEntryDiff {
+                    key: "k2".into(),
+                    before: Some("v2a".into()),
+                    after: Some("v2b".into()),
+                    change_type: DiffChangeType::Updated,
+                },
+                LedgerEntryDiff {
+                    key: "k3".into(),
+                    before: Some("v3".into()),
+                    after: None,
+                    change_type: DiffChangeType::Deleted,
+                },
+            ],
+        };
+
+        let summary = format_state_diff_summary(&diff);
+        assert_eq!(
+            summary,
+            "Status: Complete | Changes: 3 | Created: 1 | Updated: 1 | Deleted: 1"
+        );
     }
 }

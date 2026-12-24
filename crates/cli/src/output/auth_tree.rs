@@ -1,3 +1,4 @@
+use grat_core::decode::auth::{AuthChain, AuthCredential};
 use grat_core::types::trace::{ContractInvocation, ExecutionTrace};
 use std::fmt::Write;
 
@@ -33,12 +34,83 @@ pub fn render_auth_tree(trace: &ExecutionTrace) -> anyhow::Result<String> {
     )?;
     writeln!(output)?;
 
+    if !trace.auth_chains.is_empty() {
+        writeln!(output, "Authorization credentials:")?;
+        render_auth_chains(&mut output, &trace.auth_chains)?;
+        writeln!(output)?;
+    }
+
     for (i, invocation) in trace.invocations.iter().enumerate() {
         let is_last = i == trace.invocations.len().saturating_sub(1);
-        render_invocation(&mut output, invocation, "", is_last)?;
+        render_invocation(&mut output, invocation, "", is_last, &trace.auth_chains)?;
     }
 
     Ok(output)
+}
+
+fn matching_chains<'a>(
+    chains: &'a [AuthChain],
+    invocation: &ContractInvocation,
+) -> Vec<&'a AuthChain> {
+    chains
+        .iter()
+        .filter(|chain| {
+            chain.invocations.iter().any(|entry| {
+                entry.contract.as_deref() == Some(invocation.contract_id.as_str())
+                    && entry.function.as_deref() == Some(invocation.function_name.as_str())
+            })
+        })
+        .collect()
+}
+
+fn credential_description(credential: &AuthCredential) -> String {
+    match credential {
+        AuthCredential::SourceAccount => "Credential: Source Account".to_string(),
+        AuthCredential::Address(address) => format!(
+            "Credential: {} | Signer: {} | nonce: {} | expiration ledger: {} | signature: {}",
+            address.auth_type,
+            address.address,
+            address.nonce,
+            address.signature_expiration_ledger,
+            if address.signed {
+                "present (not verified locally)"
+            } else {
+                "missing"
+            }
+        ),
+    }
+}
+
+fn authorization_details(chains: &[AuthChain], invocation: &ContractInvocation) -> Vec<String> {
+    let matching = matching_chains(chains, invocation);
+    if matching.is_empty() {
+        return vec![
+            "No recorded authorization entries for this invocation (authorization evidence unavailable)"
+                .to_string(),
+        ];
+    }
+
+    let mut details = Vec::new();
+    for chain in matching {
+        details.push(credential_description(&chain.credential));
+        match &chain.credential {
+            AuthCredential::SourceAccount => {
+                details.push("Verification: implicit through source account".to_string());
+            }
+            AuthCredential::Address(_) => {
+                details.push(
+                    "Verification: unavailable (signatures are not verified locally)".to_string(),
+                );
+            }
+        }
+        for entry in &chain.invocations {
+            details.push(format!(
+                "Authorizes depth {}: {}",
+                entry.depth, entry.target
+            ));
+        }
+    }
+    details
 }
 
 fn render_invocation(
@@ -46,6 +118,7 @@ fn render_invocation(
     invocation: &ContractInvocation,
     prefix: &str,
     is_last: bool,
+    chains: &[AuthChain],
 ) -> anyhow::Result<()> {
     let current_prefix = if prefix.is_empty() { "" } else { prefix };
     let connector = if is_last {
@@ -101,18 +174,15 @@ fn render_invocation(
         auth_prefix,
         icons::AUTH_REQUIRED
     )?;
-    writeln!(
-        output,
-        "{}│  └─ {} Provided: ✓",
-        auth_prefix,
-        icons::AUTH_PROVIDED
-    )?;
-    writeln!(
-        output,
-        "{}│  └─ {} Verified: ✓",
-        auth_prefix,
-        icons::AUTH_PROVIDED
-    )?;
+    let details = authorization_details(chains, invocation);
+    for (index, detail) in details.iter().enumerate() {
+        let connector = if index == details.len().saturating_sub(1) {
+            box_chars::TOP_RIGHT
+        } else {
+            box_chars::VERTICAL_RIGHT
+        };
+        writeln!(output, "{auth_prefix}│  {connector} {detail}")?;
+    }
 
     writeln!(output, "{auth_prefix}├─ ⚡ Resources:")?;
     writeln!(
@@ -138,7 +208,7 @@ fn render_invocation(
         for (i, sub_invocation) in invocation.sub_invocations.iter().enumerate() {
             let sub_is_last = i == invocation.sub_invocations.len().saturating_sub(1);
             let sub_prefix = format!("{auth_prefix}│  ");
-            render_invocation(output, sub_invocation, &sub_prefix, sub_is_last)?;
+            render_invocation(output, sub_invocation, &sub_prefix, sub_is_last, chains)?;
         }
     }
 
@@ -152,12 +222,56 @@ pub fn render_auth_only(trace: &ExecutionTrace) -> anyhow::Result<String> {
     writeln!(output, "Transaction: {}", trace.tx_hash)?;
     writeln!(output)?;
 
+    if !trace.auth_chains.is_empty() {
+        render_auth_chains(&mut output, &trace.auth_chains)?;
+        writeln!(output)?;
+    } else {
+        writeln!(output, "(no authorization entries)")?;
+        writeln!(output)?;
+    }
+
     for (i, invocation) in trace.invocations.iter().enumerate() {
         let is_last = i == trace.invocations.len().saturating_sub(1);
-        render_auth_invocation(&mut output, invocation, "", is_last)?;
+        render_auth_invocation(&mut output, invocation, "", is_last, &trace.auth_chains)?;
     }
 
     Ok(output)
+}
+
+fn render_auth_chains(output: &mut String, chains: &[AuthChain]) -> anyhow::Result<()> {
+    for (chain_index, chain) in chains.iter().enumerate() {
+        writeln!(
+            output,
+            "{}{}",
+            if chain_index == 0 {
+                "├─ "
+            } else {
+                "├─ "
+            },
+            match &chain.credential {
+                AuthCredential::SourceAccount => "Credential: Source Account".to_string(),
+                AuthCredential::Address(credential) => format!(
+                    "Credential: {} | Signer: {} | nonce: {} | expiration ledger: {} | signed: {}",
+                    credential.auth_type,
+                    credential.address,
+                    credential.nonce,
+                    credential.signature_expiration_ledger,
+                    credential.signed
+                ),
+            }
+        )?;
+
+        for invocation in &chain.invocations {
+            writeln!(
+                output,
+                "{}  └─ depth {}: {}",
+                "│   ".repeat(invocation.depth),
+                invocation.depth,
+                invocation.target
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn render_auth_invocation(
@@ -165,6 +279,7 @@ fn render_auth_invocation(
     invocation: &ContractInvocation,
     prefix: &str,
     is_last: bool,
+    chains: &[AuthChain],
 ) -> anyhow::Result<()> {
     let connector = if is_last {
         box_chars::TOP_RIGHT
@@ -173,7 +288,7 @@ fn render_auth_invocation(
     };
     let child_prefix = if is_last { "    " } else { "│   " };
 
-    let auth_status = if invocation.is_error {
+    let auth_status = if matching_chains(chains, invocation).is_empty() {
         icons::AUTH_MISSING
     } else {
         icons::AUTH_PROVIDED
@@ -193,22 +308,19 @@ fn render_auth_invocation(
 
     writeln!(
         output,
-        "{}├─ {} Required signatures:",
+        "{}├─ {} Recorded authorization:",
         auth_prefix,
         icons::AUTH_REQUIRED
     )?;
-    writeln!(
-        output,
-        "{}│  └─ {} Contract authority",
-        auth_prefix,
-        icons::AUTH_PROVIDED
-    )?;
-    writeln!(
-        output,
-        "{}│  └─ {} Function caller",
-        auth_prefix,
-        icons::AUTH_PROVIDED
-    )?;
+    let details = authorization_details(chains, invocation);
+    for (index, detail) in details.iter().enumerate() {
+        let connector = if index == details.len().saturating_sub(1) {
+            box_chars::TOP_RIGHT
+        } else {
+            box_chars::VERTICAL_RIGHT
+        };
+        writeln!(output, "{auth_prefix}│  {connector} {detail}")?;
+    }
 
     if invocation.sub_invocations.is_empty() {
         writeln!(output, "{auth_prefix}└─ (no additional auth requirements)")?;
@@ -222,7 +334,7 @@ fn render_auth_invocation(
         for (i, sub_invocation) in invocation.sub_invocations.iter().enumerate() {
             let sub_is_last = i == invocation.sub_invocations.len().saturating_sub(1);
             let sub_prefix = format!("{auth_prefix}│  ");
-            render_auth_invocation(output, sub_invocation, &sub_prefix, sub_is_last)?;
+            render_auth_invocation(output, sub_invocation, &sub_prefix, sub_is_last, chains)?;
         }
     }
 
@@ -232,12 +344,12 @@ fn render_auth_invocation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grat_core::types::trace::{ContractInvocation, TraceId};
+    use grat_core::types::trace::ContractInvocation;
 
     #[test]
     fn test_render_simple_auth_tree() {
         let invocation = ContractInvocation {
-            trace_id: TraceId::new(),
+            trace_id: grat_core::types::trace::TraceId::new(),
             contract_id: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC".to_string(),
             function_name: "transfer".to_string(),
             arguments: vec![
@@ -273,7 +385,7 @@ mod tests {
     #[test]
     fn test_render_nested_auth_tree() {
         let sub_invocation = ContractInvocation {
-            trace_id: TraceId::new(),
+            trace_id: grat_core::types::trace::TraceId::new(),
             contract_id: "SUB123...".to_string(),
             function_name: "approve".to_string(),
             arguments: vec!["spender: G...".to_string(), "amount: 50".to_string()],
@@ -286,7 +398,7 @@ mod tests {
         };
 
         let main_invocation = ContractInvocation {
-            trace_id: TraceId::new(),
+            trace_id: grat_core::types::trace::TraceId::new(),
             contract_id: "MAIN456...".to_string(),
             function_name: "execute".to_string(),
             arguments: vec!["target: SUB123...".to_string()],
