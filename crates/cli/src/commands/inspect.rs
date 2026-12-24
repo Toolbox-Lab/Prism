@@ -145,7 +145,18 @@ pub fn build_inspect_report(
         latest_ledger: tx_data.latest_ledger,
         created_at: tx_data.created_at.clone(),
         application_order: tx_data.application_order,
-        source_account: Some(muxed_account_to_strkey(&tx.source_account)),
+        source_account: Some(match &tx.source_account {
+            MuxedAccount::Ed25519(key) => {
+                stellar_strkey::StrKey::PublicKeyEd25519(key.0).to_string()
+            }
+            MuxedAccount::MuxedEd25519(muxed) => {
+                stellar_strkey::StrKey::MuxedAccountEd25519(stellar_strkey::MuxedAccount {
+                    ed25519: muxed.ed25519.0,
+                    id: muxed.id,
+                })
+                .to_string()
+            }
+        }),
         fee,
         resources,
         operations,
