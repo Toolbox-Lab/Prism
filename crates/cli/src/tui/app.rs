@@ -185,6 +185,7 @@ impl TerminalGuard {
 
         let mut stdout = io::stdout();
         if let Err(error) = execute!(stdout, EnterAlternateScreen, cursor::Hide) {
+            let _ = execute!(stdout, LeaveAlternateScreen, cursor::Show);
             let _ = disable_raw_mode();
             return Err(error);
         }

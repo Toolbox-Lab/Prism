@@ -1,5 +1,6 @@
 use grat_core::debugger::{ExecutionStepper, InvocationFrame, PauseState, StepCommand};
 use grat_core::types::trace::{ContractInvocation, ExecutionTrace, HostFunctionCall};
+use std::ops::{Deref, DerefMut};
 
 /// Panel that currently owns keyboard focus in the TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,8 +80,14 @@ impl AppState {
     }
 
     /// Mutable access to the execution stepper.
-    pub fn stepper_mut(&mut self) -> &mut ExecutionStepper {
-        &mut self.stepper
+    ///
+    /// Invocation metadata is refreshed when the returned guard is dropped, so
+    /// replacing the trace keeps details synchronized.
+    pub fn stepper_mut(&mut self) -> StepperMut<'_> {
+        StepperMut {
+            stepper: &mut self.stepper,
+            details: &mut self.details,
+        }
     }
 
     /// Flattened invocation frames in depth-first display order.
@@ -198,6 +205,36 @@ impl AppState {
     /// Whether the TUI has been asked to quit.
     pub fn should_quit(&self) -> bool {
         self.should_quit
+    }
+}
+
+/// Guard providing mutable access to the execution stepper while keeping
+/// invocation metadata synchronized.
+pub struct StepperMut<'a> {
+    stepper: &'a mut ExecutionStepper,
+    details: &'a mut Vec<InvocationDetail>,
+}
+
+impl<'a> Deref for StepperMut<'a> {
+    type Target = ExecutionStepper;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.stepper
+    }
+}
+
+impl<'a> DerefMut for StepperMut<'a> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.stepper
+    }
+}
+
+impl Drop for StepperMut<'_> {
+    fn drop(&mut self) {
+        self.details.clear();
+        if let Some(trace) = self.stepper.trace() {
+            flatten_details(&trace.invocations, &mut *self.details);
+        }
     }
 }
 

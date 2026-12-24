@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use grat::tui::TuiApp;
 use grat_core::network::config::resolve_network;
@@ -46,7 +46,11 @@ async fn main() -> Result<()> {
 }
 
 async fn run_replay(args: ReplayArgs) -> Result<()> {
-    let network = resolve_network(&args.network);
+    let network_selector = args.network.trim();
+    if network_selector.is_empty() {
+        bail!("--network must not be empty");
+    }
+    let network = resolve_network(network_selector);
     let trace = replay_transaction(&args.tx_hash, &network)
         .await
         .with_context(|| format!("failed to replay transaction {}", args.tx_hash))?;
