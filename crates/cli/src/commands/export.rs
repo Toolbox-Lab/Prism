@@ -112,18 +112,12 @@ pub async fn run(args: &ExportArgs) -> Result<()> {
     );
 
     match args.format {
-        OutputFormat::Rust | OutputFormat::Json => {
-            run_rust_or_json(args, &tx_hash, &network).await
-        }
+        OutputFormat::Rust | OutputFormat::Json => run_rust_or_json(args, &tx_hash, &network).await,
         OutputFormat::Trace => run_trace(args, &tx_hash, &network).await,
     }
 }
 
-async fn run_rust_or_json(
-    args: &ExportArgs,
-    tx_hash: &str,
-    network: &NetworkConfig,
-) -> Result<()> {
+async fn run_rust_or_json(args: &ExportArgs, tx_hash: &str, network: &NetworkConfig) -> Result<()> {
     let ledger_state = reconstruct_state(tx_hash, network)
         .await
         .with_context(|| format!("failed to reconstruct ledger state for {tx_hash}"))?;

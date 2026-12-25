@@ -217,11 +217,7 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            LeaveAlternateScreen,
-            cursor::Show
-        );
+        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen, cursor::Show);
         let _ = self.terminal.show_cursor();
     }
 }

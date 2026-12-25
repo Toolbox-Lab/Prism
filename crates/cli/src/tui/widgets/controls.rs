@@ -33,18 +33,15 @@ impl<'a> Controls<'a> {
     /// The footer status line with replay position and resource totals.
     pub fn footer_text(state: &AppState) -> String {
         let (current, total) = state.position();
-        let (cpu, cpu_limit, memory, memory_limit) = state.trace().map_or(
-            (0, 0, 0, 0),
-            |trace| {
-                let profile = &trace.resource_profile;
-                (
-                    profile.total_cpu,
-                    profile.cpu_limit,
-                    profile.total_memory,
-                    profile.memory_limit,
-                )
-            },
-        );
+        let (cpu, cpu_limit, memory, memory_limit) = state.trace().map_or((0, 0, 0, 0), |trace| {
+            let profile = &trace.resource_profile;
+            (
+                profile.total_cpu,
+                profile.cpu_limit,
+                profile.total_memory,
+                profile.memory_limit,
+            )
+        });
 
         format!(
             "Replay position: {current}/{total}  |  {}  |  {}",

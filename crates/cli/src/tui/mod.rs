@@ -3,9 +3,7 @@ pub mod state;
 pub mod widgets;
 
 pub use app::{App, TuiApp};
-pub use state::{
-    AppState, FocusPanel, InvocationDetail, Panel, ReplayState, TuiPanel, TuiState,
-};
+pub use state::{AppState, FocusPanel, InvocationDetail, Panel, ReplayState, TuiPanel, TuiState};
 pub use widgets::{Controls, Inspector, Timeline};
 
 use grat_core::types::trace::ExecutionTrace;

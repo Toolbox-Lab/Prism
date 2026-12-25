@@ -153,7 +153,9 @@ impl AppState {
             return;
         }
 
-        let next = self.current_index().map_or(0, |index| (index + 1).min(total - 1));
+        let next = self
+            .current_index()
+            .map_or(0, |index| (index + 1).min(total - 1));
         self.stepper.seek(next);
     }
 
@@ -163,7 +165,9 @@ impl AppState {
             return;
         }
 
-        let previous = self.current_index().map_or(0, |index| index.saturating_sub(1));
+        let previous = self
+            .current_index()
+            .map_or(0, |index| index.saturating_sub(1));
         self.stepper.seek(previous);
     }
 
