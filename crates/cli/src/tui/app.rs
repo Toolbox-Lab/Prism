@@ -195,11 +195,7 @@ impl TerminalGuard {
             Ok(mut terminal) => {
                 if let Err(error) = terminal.clear() {
                     let _ = disable_raw_mode();
-                    let _ = execute!(
-                        terminal.backend_mut(),
-                        LeaveAlternateScreen,
-                        cursor::Show
-                    );
+                    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen, cursor::Show);
                     let _ = terminal.show_cursor();
                     return Err(error);
                 }
@@ -217,7 +213,11 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen, cursor::Show);
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            LeaveAlternateScreen,
+            cursor::Show
+        );
         let _ = self.terminal.show_cursor();
     }
 }
