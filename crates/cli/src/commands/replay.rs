@@ -70,7 +70,7 @@ pub async fn run(args: &ReplayArgs) -> Result<()> {
     print_trace_summary(&trace);
 
     if args.interactive {
-        run_tui(&trace)?;
+        run_tui(trace)?;
     }
 
     Ok(())
@@ -144,11 +144,11 @@ fn print_trace_summary(trace: &ExecutionTrace) {
     }
 }
 
-/// Minimal Ratatui TUI: display the trace in a scrollable JSON view.
+/// Launches the interactive Ratatui replay TUI.
 ///
 /// When stdin is not a TTY (e.g. in a CI pipe), prints a notice instead of
 /// attempting to draw a terminal UI.
-fn run_tui(trace: &ExecutionTrace) -> Result<()> {
+fn run_tui(trace: ExecutionTrace) -> Result<()> {
     use std::io::IsTerminal;
 
     if !std::io::stdin().is_terminal() {
@@ -159,95 +159,9 @@ fn run_tui(trace: &ExecutionTrace) -> Result<()> {
         return Ok(());
     }
 
-    // Ratatui TUI: render a scrollable JSON view of the execution trace.
-    use crossterm::{
-        event::{self, Event, KeyCode, KeyModifiers},
-        execute,
-        terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
-    };
-    use ratatui::{
-        backend::CrosstermBackend,
-        layout::{Constraint, Direction, Layout},
-        style::{Color, Style},
-        text::{Line, Span},
-        widgets::{Block, Borders, Paragraph, Wrap},
-        Terminal,
-    };
-
-    let json = serde_json::to_string_pretty(trace).context("failed to serialise trace for TUI")?;
-    let lines: Vec<Line<'_>> = json
-        .lines()
-        .map(|l| Line::from(Span::raw(l.to_owned())))
-        .collect();
-    let total_lines = lines.len();
-
-    enable_raw_mode().context("could not enable raw mode")?;
-    let mut stdout = std::io::stdout();
-    execute!(stdout, EnterAlternateScreen).context("could not enter alternate screen")?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend).context("could not create terminal")?;
-
-    let mut scroll: u16 = 0;
-
-    loop {
-        terminal.draw(|frame| {
-            let area = frame.area();
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(1)])
-                .split(area);
-
-            let paragraph = Paragraph::new(lines.clone())
-                .block(
-                    Block::default()
-                        .title(format!(
-                            " grat replay — {} | ↑↓ scroll | q quit ",
-                            &trace.tx_hash[..16]
-                        ))
-                        .borders(Borders::ALL),
-                )
-                .wrap(Wrap { trim: false })
-                .scroll((scroll, 0));
-            frame.render_widget(paragraph, chunks[0]);
-
-            let status = Line::from(vec![Span::styled(
-                format!(
-                    " line {}/{total_lines}  network: {}  ledger: {}",
-                    scroll.saturating_add(1),
-                    trace.network,
-                    trace.ledger_sequence
-                ),
-                Style::default().fg(Color::DarkGray),
-            )]);
-            let status_bar = Paragraph::new(status).style(Style::default().bg(Color::DarkGray));
-            frame.render_widget(status_bar, chunks[1]);
-        })?;
-
-        if event::poll(std::time::Duration::from_millis(200))? {
-            if let Event::Key(key) = event::read()? {
-                match (key.code, key.modifiers) {
-                    (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => break,
-                    (KeyCode::Down, _) | (KeyCode::Char('j'), _) => {
-                        scroll = scroll.saturating_add(1).min(total_lines as u16);
-                    }
-                    (KeyCode::Up, _) | (KeyCode::Char('k'), _) => {
-                        scroll = scroll.saturating_sub(1);
-                    }
-                    (KeyCode::PageDown, _) => {
-                        scroll = scroll.saturating_add(20).min(total_lines as u16);
-                    }
-                    (KeyCode::PageUp, _) => {
-                        scroll = scroll.saturating_sub(20);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    disable_raw_mode().context("could not disable raw mode")?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)
-        .context("could not leave alternate screen")?;
+    grat_cli::tui::TuiApp::new(trace)
+        .run()
+        .context("interactive replay TUI failed")?;
 
     Ok(())
 }
