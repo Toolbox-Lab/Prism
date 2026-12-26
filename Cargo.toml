@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/cli",
     "crates/core",
     "crates/wasm",
-    "crates/cli",
 ]
 
 [workspace.lints.rust]

@@ -27,12 +27,6 @@ pub struct WhatIfArgs {
     #[arg(value_name = "TX_HASH")]
     pub tx_hash: String,
 
-    /// Network the transaction was submitted to.
-    ///
-    /// Accepts `mainnet`, `testnet`, `futurenet`, `local`, or a custom RPC URL.
-    #[arg(long, short = 'n', default_value = "testnet", value_name = "NETWORK")]
-    pub network: String,
-
     /// One or more patches to apply before re-simulating.
     ///
     /// Each value is a JSON object with a `type` field that must be one of:
@@ -99,13 +93,7 @@ impl From<PatchInput> for WhatIfPatch {
     }
 }
 
-pub async fn run(args: &WhatIfArgs) -> Result<()> {
-    let network = NetworkConfig::for_network(
-        args.network
-            .parse()
-            .with_context(|| format!("invalid network {:?}", args.network))?,
-    );
-
+pub async fn run(args: &WhatIfArgs, network: &NetworkConfig) -> Result<()> {
     let tx_hash = normalise_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
@@ -128,7 +116,7 @@ pub async fn run(args: &WhatIfArgs) -> Result<()> {
         patches.len()
     );
 
-    let result = simulate_whatif(&tx_hash, &patches, &network)
+    let result = simulate_whatif(&tx_hash, &patches, network)
         .await
         .with_context(|| format!("what-if simulation failed for {tx_hash}"))?;
 

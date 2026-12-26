@@ -34,7 +34,12 @@ pub fn build_trace_tree(result: &SandboxResult) -> GratResult<Vec<ContractInvoca
                 stack.push(invocation);
             }
             TraceEventType::InvocationEnd => {
-                if let Some(invocation) = stack.pop() {
+                if let Some(mut invocation) = stack.pop() {
+                    invocation.is_error = event
+                        .data
+                        .get("is_error")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false);
                     if let Some(parent) = stack.last_mut() {
                         parent.sub_invocations.push(invocation);
                     } else {
