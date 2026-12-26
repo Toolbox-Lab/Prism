@@ -22,10 +22,7 @@ pub struct TraceNode {
 impl TraceTree {
     pub fn from_invocations(invocations: &[ContractInvocation]) -> Self {
         Self {
-            roots: invocations
-                .iter()
-                .map(TraceNode::from_invocation)
-                .collect(),
+            roots: invocations.iter().map(TraceNode::from_invocation).collect(),
         }
     }
 
@@ -109,18 +106,17 @@ impl TraceNode {
         let host_count = self.host_calls.len();
         for (index, call) in self.host_calls.iter().enumerate() {
             let last_line = index + 1 == host_count && self.children.is_empty();
-            let connector = if last_line { "└── " } else { "├── " };
+            let connector = if last_line {
+                "└── "
+            } else {
+                "├── "
+            };
             lines.push(format!("{child_prefix}{connector}host:{call}"));
         }
 
         let child_count = self.children.len();
         for (index, child) in self.children.iter().enumerate() {
-            child.render_into(
-                lines,
-                &child_prefix,
-                index + 1 == child_count,
-                false,
-            );
+            child.render_into(lines, &child_prefix, index + 1 == child_count, false);
         }
     }
 }

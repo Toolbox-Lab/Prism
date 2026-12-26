@@ -33,7 +33,12 @@ pub struct ProfileArgs {
 pub async fn run(args: &ProfileArgs, config: &NetworkConfig) -> Result<()> {
     let trace = grat_core::replay::replay_transaction(&args.tx_hash, config)
         .await
-        .with_context(|| format!("Failed to replay transaction {} for profiling", args.tx_hash))?;
+        .with_context(|| {
+            format!(
+                "Failed to replay transaction {} for profiling",
+                args.tx_hash
+            )
+        })?;
     let profile = &trace.resource_profile;
 
     if let Some(path) = &args.save {
@@ -60,7 +65,8 @@ pub fn render_profile(profile: &ResourceProfile, output: ProfileOutput) -> Strin
 }
 
 pub fn render_profile_json(profile: &ResourceProfile) -> String {
-    serde_json::to_string_pretty(profile).unwrap_or_else(|error| format!("{{\"error\":\"{error}\"}}"))
+    serde_json::to_string_pretty(profile)
+        .unwrap_or_else(|error| format!("{{\"error\":\"{error}\"}}"))
 }
 
 pub fn render_profile_human(profile: &ResourceProfile) -> String {
@@ -70,11 +76,7 @@ pub fn render_profile_human(profile: &ResourceProfile) -> String {
     let _ = writeln!(
         out,
         "{}",
-        metric_line(
-            "CPU instructions",
-            profile.total_cpu,
-            profile.cpu_limit
-        )
+        metric_line("CPU instructions", profile.total_cpu, profile.cpu_limit)
     );
     let _ = writeln!(
         out,
@@ -177,11 +179,7 @@ fn usage_bar(used: u64, limit: u64) -> String {
 
     let ratio = (used as f64 / limit as f64).clamp(0.0, 1.0);
     let filled = (ratio * BAR_WIDTH as f64).round() as usize;
-    format!(
-        "[{}{}]",
-        "#".repeat(filled),
-        ".".repeat(BAR_WIDTH - filled)
-    )
+    format!("[{}{}]", "#".repeat(filled), ".".repeat(BAR_WIDTH - filled))
 }
 
 fn percentage(used: u64, limit: u64) -> f64 {

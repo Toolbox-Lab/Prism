@@ -59,9 +59,7 @@ pub fn render_trace_human(trace: &ExecutionTrace) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grat_core::types::trace::{
-        ContractInvocation, ResourceProfile, StateDiff, TraceId,
-    };
+    use grat_core::types::trace::{ContractInvocation, ResourceProfile, StateDiff, TraceId};
 
     #[test]
     fn human_trace_renders_tree_and_header() {

@@ -1,6 +1,4 @@
-use grat_cli::commands::profile::{
-    render_profile, save_profile_json, ProfileOutput,
-};
+use grat_cli::commands::profile::{render_profile, save_profile_json, ProfileOutput};
 use grat_core::types::trace::{ResourceHotspot, ResourceProfile};
 
 fn sample_profile() -> ResourceProfile {

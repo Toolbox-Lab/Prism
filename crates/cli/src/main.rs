@@ -1,4 +1,4 @@
-use clap::Parser;
+﻿use clap::Parser;
 use grat_cli::cli::{run, Cli};
 
 #[tokio::main]

@@ -5,16 +5,14 @@ use grat_core::decode::fee_analyzer::analyze_fee_breakdown;
 use grat_core::decode::function_call_decoder::{DecodedArgument, FunctionCallDecoder};
 use grat_core::decode::resource_analyzer::TransactionResultMeta;
 use grat_core::network::config::NetworkConfig;
-use grat_core::rpc::client::{
-    GetTransactionResponse, SorobanRpcClient, TransactionStatus,
-};
+use grat_core::rpc::client::{GetTransactionResponse, SorobanRpcClient, TransactionStatus};
 use grat_core::types::report::{FeeBreakdown, ResourceSummary};
 use grat_core::xdr::codec::XdrCodec;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use stellar_xdr::curr::{
     FeeBumpTransactionInnerTx, HostFunction, MuxedAccount, Operation, OperationBody, ScVal,
-    SorobanTransactionMeta, Transaction, TransactionEnvelope, TransactionMeta,
+    SorobanTransactionMeta, Transaction, TransactionEnvelope, TransactionExt, TransactionMeta,
     TransactionV1Envelope,
 };
 
@@ -127,7 +125,7 @@ pub fn build_inspect_report(
 
     let fee = analyze_fee_breakdown(&tx_json);
     let resource_meta = TransactionResultMeta::from_tx_data(&tx_json);
-    let resources = ResourceSummary {
+    let mut resources = ResourceSummary {
         cpu_instructions_used: resource_meta.resources_consumed.cpu_instructions,
         cpu_instructions_limit: resource_meta.resources_allocated.cpu_instructions,
         memory_bytes_used: resource_meta.resources_consumed.memory_bytes,
@@ -136,6 +134,13 @@ pub fn build_inspect_report(
         read_bytes_limit: resource_meta.resources_allocated.read_bytes,
         write_bytes: resource_meta.resources_consumed.write_bytes,
     };
+    if let TransactionExt::V1(soroban_data) = &tx.ext {
+        let allocated = &soroban_data.resources;
+        resources.cpu_instructions_limit =
+            u64::from(allocated.instructions).max(resources.cpu_instructions_limit);
+        resources.read_bytes_limit =
+            u64::from(allocated.read_bytes).max(resources.read_bytes_limit);
+    }
 
     Ok(InspectReport {
         tx_hash: tx_hash.to_string(),
@@ -145,18 +150,7 @@ pub fn build_inspect_report(
         latest_ledger: tx_data.latest_ledger,
         created_at: tx_data.created_at.clone(),
         application_order: tx_data.application_order,
-        source_account: Some(match &tx.source_account {
-            MuxedAccount::Ed25519(key) => {
-                stellar_strkey::StrKey::PublicKeyEd25519(key.0).to_string()
-            }
-            MuxedAccount::MuxedEd25519(muxed) => {
-                stellar_strkey::StrKey::MuxedAccountEd25519(stellar_strkey::MuxedAccount {
-                    ed25519: muxed.ed25519.0,
-                    id: muxed.id,
-                })
-                .to_string()
-            }
-        }),
+        source_account: Some(muxed_account_to_strkey(&tx.source_account)),
         fee,
         resources,
         operations,
@@ -266,11 +260,14 @@ fn status_label(status: &TransactionStatus) -> &'static str {
 }
 
 fn muxed_account_to_strkey(account: &MuxedAccount) -> String {
-    let key = match account {
-        MuxedAccount::Ed25519(key) => key.0,
-        MuxedAccount::MuxedEd25519(muxed) => muxed.ed25519.0,
-    };
-    stellar_strkey::ed25519::PublicKey(key).to_string()
+    match account {
+        MuxedAccount::Ed25519(key) => stellar_strkey::ed25519::PublicKey(key.0).to_string(),
+        MuxedAccount::MuxedEd25519(muxed) => stellar_strkey::ed25519::MuxedAccount {
+            ed25519: muxed.ed25519.0,
+            id: muxed.id,
+        }
+        .to_string(),
+    }
 }
 
 pub fn render_inspect_report(report: &InspectReport, output: InspectOutput) -> String {
@@ -356,7 +353,11 @@ pub fn render_inspect_human(report: &InspectReport) -> String {
     }
 
     let _ = writeln!(out);
-    let _ = writeln!(out, "Authorization Entries ({}):", report.auth_entries.len());
+    let _ = writeln!(
+        out,
+        "Authorization Entries ({}):",
+        report.auth_entries.len()
+    );
     if report.auth_entries.is_empty() {
         let _ = writeln!(out, "  (none)");
     }

@@ -1,8 +1,16 @@
+use crate::commands::batch::BatchArgs;
+use crate::commands::decode::DecodeArgs;
 use crate::commands::diff::DiffArgs;
+use crate::commands::export::ExportArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::profile::ProfileArgs;
+use crate::commands::replay::ReplayArgs;
 use crate::commands::trace::TraceArgs;
-use crate::commands::{diff, inspect, profile, resolve_network_config, trace};
+use crate::commands::whatif::WhatIfArgs;
+use crate::commands::{
+    batch, decode, diff, export, inspect, profile, replay, resolve_network_config_with_passphrase,
+    trace, whatif,
+};
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
@@ -16,6 +24,9 @@ pub struct Cli {
     #[command(flatten)]
     pub network: NetworkArgs,
 
+    #[command(flatten)]
+    pub global: GlobalArgs,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -24,6 +35,7 @@ pub struct Cli {
 pub struct NetworkArgs {
     #[arg(
         long,
+        short = 'n',
         global = true,
         default_value = "testnet",
         env = "GRAT_NETWORK",
@@ -38,12 +50,54 @@ pub struct NetworkArgs {
         help = "Override the network's Soroban RPC endpoint"
     )]
     pub rpc_url: Option<String>,
+
+    #[arg(
+        long,
+        global = true,
+        env = "GRAT_NETWORK_PASSPHRASE",
+        help = "Explicit network passphrase for custom RPC URL network selectors"
+    )]
+    pub network_passphrase: Option<String>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct GlobalArgs {
+    #[arg(long, help = "Decode using only the local cache and never call RPC")]
+    pub offline: bool,
+
+    #[arg(long = "no-color", help = "Disable colored output")]
+    pub no_color: bool,
+
+    #[arg(
+        long,
+        default_value = "human",
+        help = "Output format (human, json, short, compact)"
+    )]
+    pub output: String,
+
+    #[arg(long, help = "Save the JSON report to this path")]
+    pub save: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Decode a transaction hash or raw XDR into diagnostic reports.
+    Decode(DecodeArgs),
+
+    /// Decode a batch of transaction hashes or raw XDR inputs.
+    Batch(BatchArgs),
+
     /// Fetch and display transaction metadata without replaying execution.
     Inspect(InspectArgs),
+
+    /// Replay a transaction offline and render its outline.
+    Replay(ReplayArgs),
+
+    /// Re-simulate a transaction with overridden arguments, state, or limits.
+    Whatif(WhatIfArgs),
+
+    /// Export a transaction as a standalone regression test or JSON trace.
+    Export(ExportArgs),
 
     /// Replay a transaction and render its cross-contract execution trace tree.
     Trace(TraceArgs),
@@ -56,12 +110,45 @@ pub enum Command {
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
-    let config = resolve_network_config(&cli.network.network, cli.network.rpc_url.as_deref())?;
+    let Cli {
+        network,
+        global,
+        command,
+    } = cli;
+    let config = resolve_network_config_with_passphrase(
+        &network.network,
+        network.rpc_url.as_deref(),
+        network.network_passphrase.as_deref(),
+    )?;
+    let _ = global.no_color;
 
-    match &cli.command {
-        Command::Inspect(args) => inspect::run(args, &config).await,
-        Command::Trace(args) => trace::run(args, &config).await,
-        Command::Profile(args) => profile::run(args, &config).await,
-        Command::Diff(args) => diff::run(args, &config).await,
+    match command {
+        Command::Decode(args) => {
+            decode::run_with_options(
+                args,
+                &config,
+                &global.output,
+                global.save.as_deref(),
+                global.offline,
+            )
+            .await
+        }
+        Command::Batch(args) => {
+            batch::run_with_options(
+                args,
+                &config,
+                &global.output,
+                global.save.as_deref(),
+                global.offline,
+            )
+            .await
+        }
+        Command::Inspect(args) => inspect::run(&args, &config).await,
+        Command::Replay(args) => replay::run(&args, &config).await,
+        Command::Whatif(args) => whatif::run(&args, &config).await,
+        Command::Export(args) => export::run(&args, &config).await,
+        Command::Trace(args) => trace::run(&args, &config).await,
+        Command::Profile(args) => profile::run(&args, &config).await,
+        Command::Diff(args) => diff::run(&args, &config).await,
     }
 }

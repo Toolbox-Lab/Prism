@@ -110,7 +110,7 @@ pub struct GetTransactionResponse {
     pub ledger: Option<u32>,
     pub created_at: Option<String>,
     pub application_order: Option<u32>,
-    pub fee_bump: Option<String>,
+    pub fee_bump: Option<bool>,
     pub envelope_xdr: Option<String>,
     pub result_xdr: Option<String>,
     pub result_meta_xdr: Option<String>,

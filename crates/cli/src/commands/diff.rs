@@ -6,9 +6,7 @@ use grat_core::types::trace::{DiffChangeType, LedgerEntryDiff, StateDiff};
 use grat_core::xdr::codec::XdrCodec;
 use grat_core::xdr::diff::diff_contract_data;
 use std::fmt::Write as _;
-use stellar_xdr::curr::{
-    LedgerEntry, LedgerEntryData, LedgerKey, Limits, ReadXdr, ScVal,
-};
+use stellar_xdr::curr::{LedgerEntry, LedgerEntryData, LedgerKey, Limits, ReadXdr, ScVal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum DiffOutput {
@@ -56,7 +54,6 @@ pub fn render_state_diff_human(diff: &StateDiff, show_xdr: bool) -> String {
     let updated = count_changes(diff, |change| matches!(change, DiffChangeType::Updated));
     let deleted = count_changes(diff, |change| matches!(change, DiffChangeType::Deleted));
     let unchanged = count_changes(diff, |change| matches!(change, DiffChangeType::Unchanged));
-
 
     let mut out = String::new();
     let _ = writeln!(out, "Ledger State Diff");
@@ -117,10 +114,7 @@ pub fn render_state_diff_human(diff: &StateDiff, show_xdr: bool) -> String {
     out
 }
 
-fn count_changes(
-    diff: &StateDiff,
-    predicate: impl Fn(&DiffChangeType) -> bool,
-) -> usize {
+fn count_changes(diff: &StateDiff, predicate: impl Fn(&DiffChangeType) -> bool) -> usize {
     diff.entries
         .iter()
         .filter(|entry| predicate(&entry.change_type))
@@ -131,7 +125,8 @@ fn render_structural_changes(out: &mut String, entry: &LedgerEntryDiff) {
     let (Some(before), Some(after)) = (entry.before.as_deref(), entry.after.as_deref()) else {
         return;
     };
-    let (Some(old_data), Some(new_data)) = (decode_contract_data(before), decode_contract_data(after))
+    let (Some(old_data), Some(new_data)) =
+        (decode_contract_data(before), decode_contract_data(after))
     else {
         return;
     };
@@ -146,11 +141,7 @@ fn render_structural_changes(out: &mut String, entry: &LedgerEntryDiff) {
         };
         let before = change.before.as_deref().unwrap_or("<absent>");
         let after = change.after.as_deref().unwrap_or("<absent>");
-        let _ = writeln!(
-            out,
-            "    [{label}] {}: {before} -> {after}",
-            change.key
-        );
+        let _ = writeln!(out, "    [{label}] {}: {before} -> {after}", change.key);
     }
 }
 
@@ -210,7 +201,9 @@ fn describe_value(hex_xdr: &str, show_xdr: bool) -> String {
             format_durability(&data.durability),
             scval_to_readable_string(&data.val)
         ),
-        LedgerEntryData::ContractCode(code) => format!("contract_code {}", hex::encode(code.hash.0)),
+        LedgerEntryData::ContractCode(code) => {
+            format!("contract_code {}", hex::encode(code.hash.0))
+        }
         LedgerEntryData::Account(account) => format!(
             "account balance={} seq={}",
             account.balance, account.seq_num.0
