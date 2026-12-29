@@ -88,17 +88,24 @@ pub enum OutputFormat {
     Trace,
 }
 
-pub async fn run(args: &ExportArgs, network: &NetworkConfig) -> Result<()> {
+pub async fn run(
+    args: &ExportArgs,
+    network: &NetworkConfig,
+    _output_format: &str,
+    quiet: &bool,
+) -> Result<()> {
     let tx_hash = normalize_tx_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
-    eprintln!(
-        "{} exporting {} from {} as {:?}…",
-        "→".cyan(),
-        tx_hash.dimmed(),
-        network.network,
-        args.format
-    );
+    if !*quiet {
+        eprintln!(
+            "{} exporting {} from {} as {:?}…",
+            "→".cyan(),
+            tx_hash.dimmed(),
+            network.network,
+            args.format
+        );
+    }
 
     match args.format {
         OutputFormat::Rust | OutputFormat::Json => run_rust_or_json(args, &tx_hash, network).await,

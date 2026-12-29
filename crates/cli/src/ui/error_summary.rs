@@ -27,6 +27,7 @@ impl ErrorSummaryList {
         }
 
         let mut rows = Vec::new();
+
         for (tx_hash, reports) in batch_results {
             for report in reports {
                 let failing_contract_id = report
@@ -54,6 +55,6 @@ impl ErrorSummaryList {
         table.with(Style::rounded());
 
         println!("\n=== Batch Decoding Summary ===");
-        println!("{table}");
+        println!("{}", table);
     }
 }

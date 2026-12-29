@@ -1,422 +1,299 @@
 mod commands;
 mod config;
 mod output;
+mod tui;
 mod ui;
 mod version_check;
 
-use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use clap_complete::{generate, Shell};
-use config::Config;
-use grat_core::types::config::NetworkConfig;
-use grat_core::Network;
-use std::fs;
-use std::io;
+use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
-use std::process::ExitCode;
-use std::str::FromStr;
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::EnvFilter;
 use url::Url;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
-pub enum OutputFormat {
-    #[default]
-    Human,
-    Json,
-    Compact,
-    Short,
-}
+const BUILD_HASH: &str = env!("GRAT_BUILD_HASH");
 
-impl OutputFormat {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Human => "human",
-            Self::Json => "json",
-            Self::Compact => "compact",
-            Self::Short => "short",
-        }
-    }
-}
+const COMPLETIONS_HELP: &str = "\
+Examples:
+  grat completions bash > ~/.local/share/bash-completion/completions/grat
+  grat completions zsh > ~/.zfunc/_grat
+  grat completions fish > ~/.config/fish/completions/grat.fish
+  grat completions powershell | Out-String | Invoke-Expression
+  grat completions elvish > ~/.config/elvish/lib/grat.elv";
 
-impl FromStr for OutputFormat {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "human" => Ok(Self::Human),
-            "json" => Ok(Self::Json),
-            "compact" => Ok(Self::Compact),
-            "short" => Ok(Self::Short),
-            other => Err(format!(
-                "unknown output format '{other}' (expected human, json, compact, or short)"
-            )),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum NetworkArg {
-    Testnet,
-    Mainnet,
-    Futurenet,
-    Standalone,
-}
-
-impl NetworkArg {
-    pub const fn to_network(self) -> Network {
-        match self {
-            Self::Testnet => Network::Testnet,
-            Self::Mainnet => Network::Mainnet,
-            Self::Futurenet => Network::Futurenet,
-            Self::Standalone => Network::Standalone,
-        }
-    }
-}
-
-fn parse_rpc_url(raw: &str) -> Result<Url, String> {
-    let url = Url::parse(raw).map_err(|error| format!("invalid RPC URL '{raw}': {error}"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(format!(
-            "invalid RPC URL '{raw}': URL must use http or https"
-        ));
-    }
-    if url.host_str().is_none() {
-        return Err(format!("invalid RPC URL '{raw}': URL is missing a host"));
-    }
-    Ok(url)
-}
-
-/// Prism — Soroban transaction debugger.
-#[derive(Debug, Parser)]
-#[command(
-    name = "prism",
-    version,
-    about = "Soroban Transaction Debugger — From cryptic error to root cause in one command.",
-    arg_required_else_help = true
-)]
-pub struct Cli {
-    /// Output format
-    #[arg(
-        long,
-        global = true,
-        value_enum,
-        value_name = "FORMAT",
-        help = "Output format [default: human]"
-    )]
-    pub output: Option<OutputFormat>,
-
-    /// Stellar network to target
-    #[arg(
-        long,
-        short = 'n',
-        global = true,
-        value_enum,
-        value_name = "NETWORK",
-        help = "Stellar network [default: testnet]"
-    )]
-    pub network: Option<NetworkArg>,
-
-    /// Custom Soroban RPC endpoint
-    #[arg(long, global = true, value_parser = parse_rpc_url, value_name = "URL")]
-    pub rpc_url: Option<Url>,
-
-    /// Save JSON command output to a file
-    #[arg(long, global = true, value_name = "PATH")]
-    pub save: Option<PathBuf>,
-
-    /// Configuration file path (overrides ~/.grat/config.toml)
-    #[arg(long, global = true, value_name = "PATH")]
-    pub config_path: Option<PathBuf>,
-
-    /// Disable all network access
-    #[arg(long, global = true)]
-    pub offline: bool,
-
-    /// Bypass the local cache
-    #[arg(long, global = true)]
-    pub no_cache: bool,
-
-    /// Disable colored output
-    #[arg(long, global = true)]
-    pub no_color: bool,
-
-    /// Increase logging verbosity (repeatable)
-    #[arg(long, short = 'v', global = true, action = clap::ArgAction::Count)]
-    pub verbose: u8,
-
-    /// Suppress non-error output
-    #[arg(long, short = 'q', global = true)]
-    pub quiet: bool,
-
+#[derive(Parser)]
+#[command(name = "grat", version = env!("CARGO_PKG_VERSION"), about, long_about = None)]
+#[command(propagate_version = true)]
+#[command(before_help = ui::logo::GRAT_LOGO)]
+struct Cli {
     #[command(subcommand)]
-    pub command: Commands,
+    command: Commands,
+
+    #[arg(
+        long,
+        default_value = "human",
+        value_parser = ["human", "json", "compact", "short"],
+        global = true
+    )]
+    output: String,
+
+    /// Network to use (defaults to the config file's default network, then testnet)
+    #[arg(
+        long,
+        short,
+        value_parser = ["testnet", "mainnet", "futurenet", "standalone"],
+        global = true
+    )]
+    network: Option<String>,
+
+    #[arg(long, short, action = ArgAction::Count, global = true)]
+    verbose: u8,
+
+    #[arg(long, global = true, value_parser = validate_url)]
+    rpc_url: Option<String>,
+
+    #[arg(long, global = true, value_name = "PATH")]
+    save: Option<String>,
+
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help = "Path to a custom config file (overrides ~/.grat/config.toml)"
+    )]
+    config_path: Option<PathBuf>,
+
+    #[arg(long, short, global = true)]
+    quiet: bool,
+
+    #[arg(long, global = true)]
+    no_color: bool,
+
+    #[arg(long, global = true, help = "Disable network requests for updates")]
+    offline: bool,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Bypass local cache and always fetch live network data"
+    )]
+    no_cache: bool,
 }
 
-#[derive(Debug, Subcommand)]
-pub enum Commands {
-    /// Decode a transaction failure and identify the root cause
+#[derive(Subcommand)]
+enum Commands {
+    #[command(next_help_heading = "Analysis Commands")]
     Decode(commands::decode::DecodeArgs),
-    /// Decode multiple transactions and print a batch summary
+
     Batch(commands::batch::BatchArgs),
-    /// Replay a historical transaction and show a hierarchical execution timeline
-    Trace(TxHashArgs),
-    /// Replay a historical transaction offline, optionally in the interactive TUI
+
+    Inspect(commands::inspect::InspectArgs),
+
+    Trace(commands::trace::TraceArgs),
+
+    Profile(commands::profile::ProfileArgs),
+
+    Diff(commands::diff::DiffArgs),
+
+    #[command(next_help_heading = "Debug & TUI Commands")]
     Replay(commands::replay::ReplayArgs),
-    /// Identify resource consumption hotspots in contract execution
-    Profile(TxHashArgs),
-    /// View full transaction context including arguments, auth, and fees
-    Inspect(TxHashArgs),
-    /// View ledger state changes before and after transaction execution
-    Diff(DiffArgs),
-    /// Re-simulate a transaction with modified inputs and compare outcomes
+
     Whatif(commands::whatif::WhatIfArgs),
-    /// Export a transaction as a standalone Rust regression test
+
     Export(commands::export::ExportArgs),
-    /// Start the WebSocket server for real-time trace streaming
-    Serve(ServeArgs),
-    /// Manage the local Error Taxonomy Database
-    Db(DbArgs),
-    /// Generate shell completion scripts
-    #[command(alias = "completion")]
-    Completions(CompletionsArgs),
-}
+    #[command(next_help_heading = "System & Data Commands")]
+    Db(commands::db::DbArgs),
 
-#[derive(Debug, Args)]
-pub struct TxHashArgs {
-    /// 64-character hex transaction hash
-    #[arg(value_name = "TX_HASH")]
-    pub tx_hash: String,
-}
+    Clean(commands::clean::CleanArgs),
 
-#[derive(Debug, Args)]
-pub struct DiffArgs {
-    /// 64-character hex transaction hash
-    #[arg(value_name = "TX_HASH")]
-    pub tx_hash: String,
+    Auth(commands::auth::AuthArgs),
 
-    /// Show raw XDR instead of decoded values
-    #[arg(long)]
-    pub xdr: bool,
-}
+    Diagnostic(commands::diagnostic::DiagnosticArgs),
 
-#[derive(Debug, Args)]
-pub struct ServeArgs {
-    /// Port to listen on
-    #[arg(long, default_value_t = 8080, env = "GRAT_WS_PORT")]
-    pub port: u16,
+    #[command(next_help_heading = "System & Data Commands")]
+    History,
 
-    /// Host address to bind
-    #[arg(long, default_value = "127.0.0.1", env = "GRAT_WS_HOST")]
-    pub host: String,
-}
+    /// Generate shell completion scripts and print them to stdout.
+    #[command(after_help = COMPLETIONS_HELP)]
+    Completions {
+        /// Shell to generate completions for.
+        shell: clap_complete::Shell,
+    },
 
-#[derive(Debug, Args)]
-pub struct DbArgs {
-    #[command(subcommand)]
-    pub command: DbCommand,
-}
+    Serve(commands::serve::ServeArgs),
 
-#[derive(Debug, Subcommand)]
-pub enum DbCommand {
-    /// Download the latest Error Taxonomy Database
-    Update,
-}
-
-#[derive(Debug, Args)]
-pub struct CompletionsArgs {
-    /// Shell to generate completions for
-    #[arg(value_name = "SHELL")]
-    pub shell: Shell,
-}
-
-struct Emitted {
-    text: String,
-    json: String,
+    SearchError(commands::search_error::SearchErrorArgs),
 }
 
 #[tokio::main]
-async fn main() -> ExitCode {
-    let cli = Cli::parse();
+async fn main() -> anyhow::Result<()> {
+    let version: &'static str = Box::leak(build_version().into_boxed_str());
+    let matches = Cli::command().version(version).get_matches();
+    let cli = Cli::from_arg_matches(&matches)?;
 
-    if cli.no_color {
-        colored::control::set_override(false);
+    // Completion scripts are consumed by shells (`source <(grat completions bash)`),
+    // so emit them before any background network work, config loading or logging.
+    if let Commands::Completions { shell } = cli.command {
+        return write_completions(shell, &mut std::io::stdout().lock());
     }
-    init_tracing(&cli);
 
-    if let Commands::Completions(args) = &cli.command {
-        return run_completions(args);
-    }
-
-    let config = match Config::load(cli.config_path.as_deref()) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return ExitCode::from(2);
-        }
+    let color_enabled = output::theme::resolve_color_enabled(cli.no_color);
+    let mut update_check = if cli.offline || cli.quiet {
+        None
+    } else {
+        Some(tokio::spawn(version_check::check_for_updates()))
     };
+    let _taxonomy_update_handle =
+        tokio::spawn(grat_core::taxonomy::updater::check_and_update(cli.offline));
+    let loaded_config = config::load_config(cli.config_path.as_deref())?;
 
-    let network = config.resolve_network(cli.network.map(NetworkArg::to_network));
-    let rpc_url = config.resolve_rpc_url(&network, cli.rpc_url.as_ref());
-    let output = config.resolve_output(cli.output);
-
-    // Background maintenance must never block or fail the requested command.
-    spawn_background_tasks(cli.offline);
+    tracing_subscriber::fmt()
+        .with_env_filter(build_log_filter(cli.verbose))
+        .with_writer(std::io::stderr)
+        .with_ansi(color_enabled)
+        .with_file(cli.verbose > 1)
+        .with_line_number(cli.verbose > 1)
+        .with_thread_ids(cli.verbose > 1)
+        .init();
 
     tracing::debug!(
-        network = %network,
-        rpc_url = %rpc_url,
-        output = output.as_str(),
-        offline = cli.offline,
-        no_cache = cli.no_cache,
-        "Resolved CLI configuration"
+        output = %cli.output,
+        network_arg = ?cli.network,
+        verbose = cli.verbose,
+        no_color = cli.no_color,
+        config_default_network = %loaded_config.default_network.as_key(),
+        "CLI arguments parsed"
     );
 
-    let mut network_config = NetworkConfig::for_network(network.clone());
-    network_config.rpc_url = rpc_url.clone();
-    network_config.no_cache = cli.no_cache;
-    let save = cli.save.as_deref().and_then(|path| path.to_str());
+    output::theme::set_color_enabled(color_enabled);
+    colored::control::set_override(color_enabled);
 
-    match &cli.command {
+    let network_name = config::effective_network_name(cli.network.as_deref(), &loaded_config);
+    let mut network = config::resolve_network_config(&network_name, &loaded_config);
+    if let Some(ref rpc_url) = cli.rpc_url {
+        network.rpc_url = rpc_url.clone();
+    }
+    network.no_cache = cli.no_cache;
+
+    tracing::debug!(
+        resolved_network = ?network.network,
+        rpc_url = %network.rpc_url,
+        archive_url_count = network.archive_urls.len(),
+        "Resolved network configuration"
+    );
+
+    let save = cli.save.as_deref();
+
+    match cli.command {
         Commands::Decode(args) => {
-            let owned = commands::decode::DecodeArgs {
-                tx_hash: args.tx_hash.clone(),
-                raw: args.raw,
-                short: args.short,
-            };
-            finish(
-                commands::decode::run_with_options(
-                    owned,
-                    &network_config,
-                    output.as_str(),
-                    save,
-                    cli.offline,
-                )
-                .await,
-            )
+            commands::decode::run_with_options(args, &network, &cli.output, save, cli.offline)
+                .await?
         }
         Commands::Batch(args) => {
-            let owned = commands::batch::BatchArgs {
-                tx_hashes: args.tx_hashes.clone(),
-                file: args.file.clone(),
-            };
-            finish(
-                commands::batch::run_with_options(
-                    owned,
-                    &network_config,
-                    output.as_str(),
-                    save,
-                    cli.offline,
-                )
-                .await,
-            )
+            commands::batch::run_with_options(args, &network, &cli.output, save, cli.offline)
+                .await?
         }
-        Commands::Replay(args) => finish(commands::replay::run(args, &network_config).await),
-        Commands::Whatif(args) => finish(commands::whatif::run(args, &network_config).await),
-        Commands::Export(args) => finish(commands::export::run(args, &network_config).await),
-        Commands::Db(args) => match args.command {
-            DbCommand::Update => run_db_update(&cli, output).await,
-        },
-        Commands::Trace(_) => emit_stub(&cli, "trace", output),
-        Commands::Profile(_) => emit_stub(&cli, "profile", output),
-        Commands::Inspect(_) => emit_stub(&cli, "inspect", output),
-        Commands::Diff(_) => emit_stub(&cli, "diff", output),
-        Commands::Serve(_) => emit_stub(&cli, "serve", output),
-        Commands::Completions(_) => unreachable!("completions return before command dispatch"),
+        Commands::Inspect(args) => {
+            commands::inspect::run(args, &network, &cli.output, save).await?;
+        }
+        Commands::Trace(args) => commands::trace::run(args, &network, &cli.output, save).await?,
+        Commands::Profile(args) => {
+            commands::profile::run(args, &network, &cli.output, save).await?;
+        }
+        Commands::Diff(args) => commands::diff::run(args, &network, &cli.output, save).await?,
+        Commands::Replay(args) => {
+            commands::replay::run(args, &network, &cli.output, &cli.quiet).await?;
+        }
+        Commands::Whatif(args) => commands::whatif::run(args, &network, &cli.output, save).await?,
+        Commands::Export(args) => {
+            commands::export::run(&args, &network, &cli.output, &cli.quiet).await?;
+        }
+        Commands::Clean(args) => commands::clean::run(args, &cli.output).await?,
+        Commands::Db(args) => commands::db::run(args, &cli.output, cli.offline).await?,
+        Commands::Auth(args) => commands::auth::run(args, &cli.output).await?,
+        Commands::Diagnostic(args) => {
+            commands::diagnostic::run(args, &network, &loaded_config, &cli.output).await?
+        }
+        Commands::History => commands::history::run(&cli.output).await?,
+        Commands::Serve(args) => commands::serve::run(args, &network).await?,
+        Commands::SearchError(args) => commands::search_error::run(args, &cli.output).await?,
+        Commands::Completions { .. } => unreachable!("handled before runtime setup"),
+    }
+
+    if let Some(handle) = update_check.as_mut() {
+        if let Ok(joined) =
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut *handle).await
+        {
+            if !cli.quiet {
+                if let Ok(Some(version)) = joined {
+                    eprintln!("A new version of grat is available: v{version}");
+                }
+            }
+        } else {
+            handle.abort();
+        }
+    }
+
+    Ok(())
+}
+
+/// Renders the completion script for `shell` and writes it to `out`.
+///
+/// The script is generated into memory first because `clap_complete::generate`
+/// panics on write errors; a closed pipe (`grat completions bash | head`) is
+/// treated as a normal early exit instead.
+fn write_completions(
+    shell: clap_complete::Shell,
+    out: &mut dyn std::io::Write,
+) -> anyhow::Result<()> {
+    let mut cmd = Cli::command();
+    let name = cmd.get_name().to_string();
+
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut cmd, name, &mut script);
+
+    match out.write_all(&script).and_then(|()| out.flush()) {
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => Ok(other?),
     }
 }
 
-fn finish(result: anyhow::Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error:#}");
-            ExitCode::from(1)
-        }
-    }
+fn build_version() -> String {
+    format!(
+        "{}\ngrat {} (build: {}) | Soroban Protocol: {}",
+        ui::logo::GRAT_LOGO,
+        grat_core::VERSION,
+        BUILD_HASH,
+        grat_core::SOROBAN_PROTOCOL_VERSION
+    )
 }
 
-fn init_tracing(cli: &Cli) {
-    let level = if cli.quiet {
-        "error"
-    } else {
-        match cli.verbose {
-            0 => "warn",
-            1 => "info",
-            2 => "debug",
-            _ => "trace",
-        }
+fn build_log_filter(verbose: u8) -> EnvFilter {
+    let grat_level = match verbose {
+        0 => LevelFilter::WARN,
+        1 => LevelFilter::DEBUG,
+        _ => LevelFilter::TRACE,
     };
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(format!("grat_core={level},prism={level}"))
-    });
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(io::stderr)
-        .with_ansi(!cli.no_color)
-        .try_init();
+
+    EnvFilter::builder()
+        .with_default_directive(LevelFilter::WARN.into())
+        .parse_lossy("")
+        .add_directive(
+            format!("grat={grat_level}")
+                .parse()
+                .expect("valid directive"),
+        )
+        .add_directive(
+            format!("grat_core={grat_level}")
+                .parse()
+                .expect("valid directive"),
+        )
 }
 
-fn run_completions(args: &CompletionsArgs) -> ExitCode {
-    let mut command = Cli::command();
-    generate(args.shell, &mut command, "prism", &mut io::stdout());
-    ExitCode::SUCCESS
-}
-
-fn spawn_background_tasks(offline: bool) {
-    tokio::spawn(async move {
-        if let Err(error) = grat_core::taxonomy::updater::check_and_update(offline).await {
-            tracing::debug!(%error, "Taxonomy update check failed");
-        }
-    });
-    tokio::spawn(async move {
-        let _ = version_check::check_for_updates(offline).await;
-    });
-}
-
-fn emit(cli: &Cli, output: OutputFormat, emitted: &Emitted) -> ExitCode {
-    let text = match output {
-        OutputFormat::Json => emitted.json.as_str(),
-        OutputFormat::Human | OutputFormat::Compact | OutputFormat::Short => emitted.text.as_str(),
-    };
-    println!("{text}");
-
-    if let Some(path) = &cli.save {
-        if let Err(error) = fs::write(path, &emitted.json) {
-            eprintln!("error: failed to write '{}': {error}", path.display());
-            return ExitCode::from(1);
-        }
-    }
-    ExitCode::SUCCESS
-}
-
-fn emit_stub(cli: &Cli, command: &str, output: OutputFormat) -> ExitCode {
-    let emitted = Emitted {
-        text: format!("{command} is not yet implemented in this Prism CLI scaffold."),
-        json: format!(r#"{{"command":"{command}","status":"not_implemented"}}"#),
-    };
-    emit(cli, output, &emitted)
-}
-
-async fn run_db_update(cli: &Cli, output: OutputFormat) -> ExitCode {
-    if cli.offline {
-        let emitted = Emitted {
-            text: "Offline mode enabled: skipping taxonomy update.".to_string(),
-            json: r#"{"command":"db update","status":"skipped","reason":"offline"}"#.to_string(),
-        };
-        return emit(cli, output, &emitted);
-    }
-
-    match grat_core::taxonomy::updater::check_and_update(false).await {
-        Ok(()) => {
-            let emitted = Emitted {
-                text: "Taxonomy update check completed.".to_string(),
-                json: r#"{"command":"db update","status":"ok"}"#.to_string(),
-            };
-            emit(cli, output, &emitted)
-        }
-        Err(error) => {
-            eprintln!("error: taxonomy update failed: {error}");
-            ExitCode::from(1)
-        }
-    }
+fn validate_url(value: &str) -> Result<String, String> {
+    Url::parse(value)
+        .map(|_| value.to_string())
+        .map_err(|_| format!("Invalid URL: {value}"))
 }
 
 #[cfg(test)]
@@ -424,92 +301,348 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cli_parses_global_flags_before_and_after_subcommand() {
+    fn parses_short_verbose_flag() {
+        let cli = Cli::try_parse_from(["grat", "-v", "db", "update"]).expect("cli should parse");
+        assert_eq!(cli.verbose, 1);
+    }
+
+    #[test]
+    fn parses_repeated_verbose_flags_as_trace() {
+        let cli = Cli::try_parse_from(["grat", "-vv", "db", "update"]).expect("cli should parse");
+        assert_eq!(cli.verbose, 2);
+        assert!(build_log_filter(cli.verbose)
+            .to_string()
+            .contains("grat=trace"));
+    }
+
+    #[test]
+    fn parses_long_verbose_flag_after_subcommand() {
+        let cli = Cli::try_parse_from(["grat", "decode", "--verbose", &"a".repeat(64)])
+            .expect("cli should parse");
+        assert_eq!(cli.verbose, 1);
+    }
+
+    #[test]
+    fn parses_short_output_alias() {
+        let cli = Cli::try_parse_from(["grat", "--output", "short", "decode", "abc123"])
+            .expect("cli should parse");
+        assert_eq!(cli.output, "short");
+    }
+
+    #[test]
+    fn parses_trace_tx_hash_as_positional_argument() {
+        let cli = Cli::try_parse_from(["grat", "trace", "abc123"]).expect("cli should parse");
+
+        match cli.command {
+            Commands::Trace(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert!(args.output_file.is_none());
+            }
+            _ => panic!("expected trace command"),
+        }
+    }
+
+    #[test]
+    fn parses_trace_output_file_flag_with_positional_tx_hash() {
+        let cli = Cli::try_parse_from(["grat", "trace", "abc123", "--output-file", "trace.json"])
+            .expect("cli should parse");
+
+        match cli.command {
+            Commands::Trace(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert_eq!(args.output_file.as_deref(), Some("trace.json"));
+            }
+            _ => panic!("expected trace command"),
+        }
+    }
+
+    #[test]
+    fn parses_diff_tx_hash_argument() {
+        let cli = Cli::try_parse_from(["grat", "diff", "deadbeef"]).expect("cli should parse");
+
+        match cli.command {
+            Commands::Diff(args) => assert_eq!(args.tx_hash, "deadbeef"),
+            _ => panic!("expected diff command"),
+        }
+    }
+
+    #[test]
+    fn parses_diff_with_output_json_and_save_flags() {
         let cli = Cli::try_parse_from([
-            "prism",
+            "grat",
             "--output",
             "json",
-            "-n",
-            "mainnet",
-            "--offline",
-            "--no-cache",
-            "--no-color",
-            "-vv",
+            "--save",
+            "diff.json",
+            "diff",
+            "0123456789abcdef",
+        ])
+        .expect("cli should parse diff with options");
+
+        assert_eq!(cli.output, "json");
+        assert_eq!(cli.save.as_deref(), Some("diff.json"));
+        match cli.command {
+            Commands::Diff(args) => assert_eq!(args.tx_hash, "0123456789abcdef"),
+            _ => panic!("expected diff command"),
+        }
+    }
+
+    #[test]
+    fn parses_save_flag_for_trace() {
+        let tx_hash = "a".repeat(64);
+        let cli = Cli::try_parse_from(["grat", "--save", "report.json", "trace", &tx_hash])
+            .expect("cli should parse with --save");
+        assert_eq!(cli.save.as_deref(), Some("report.json"));
+    }
+
+    #[test]
+    fn save_flag_absent_by_default() {
+        let cli = Cli::try_parse_from(["grat", "db", "update"]).expect("cli should parse");
+        assert!(cli.save.is_none());
+    }
+
+    #[test]
+    fn save_flag_can_appear_after_subcommand() {
+        let tx_hash = "a".repeat(64);
+        let cli = Cli::try_parse_from(["grat", "trace", &tx_hash, "--save", "out.json"])
+            .expect("--save after subcommand should parse");
+        assert_eq!(cli.save.as_deref(), Some("out.json"));
+    }
+
+    #[test]
+    fn parses_config_path_flag() {
+        let cli = Cli::try_parse_from([
+            "grat",
             "--config-path",
-            "custom.toml",
+            "/tmp/custom_config.toml",
             "decode",
             "abc123",
         ])
-        .expect("CLI should parse");
-
-        assert_eq!(cli.output, Some(OutputFormat::Json));
-        assert_eq!(cli.network, Some(NetworkArg::Mainnet));
-        assert!(cli.offline);
-        assert!(cli.no_cache);
-        assert!(cli.no_color);
-        assert_eq!(cli.verbose, 2);
-        assert_eq!(cli.config_path, Some(PathBuf::from("custom.toml")));
-
-        let cli = Cli::try_parse_from(["prism", "trace", "abc123", "--output", "short", "-q"])
-            .expect("global flags after subcommand should parse");
-        assert_eq!(cli.output, Some(OutputFormat::Short));
-        assert!(cli.quiet);
-    }
-
-    #[test]
-    fn cli_validates_rpc_url_and_output() {
-        assert!(Cli::try_parse_from([
-            "prism",
-            "--rpc-url",
-            "https://rpc.example.com",
-            "trace",
-            "abc"
-        ])
-        .is_ok());
-        assert!(Cli::try_parse_from(["prism", "--rpc-url", "not a url", "trace", "abc"]).is_err());
-        assert!(
-            Cli::try_parse_from(["prism", "--rpc-url", "ftp://example.com", "trace", "abc"])
-                .is_err()
+        .expect("cli should parse with --config-path");
+        assert_eq!(
+            cli.config_path,
+            Some(PathBuf::from("/tmp/custom_config.toml"))
         );
-        assert!(Cli::try_parse_from(["prism", "--output", "yaml", "trace", "abc"]).is_err());
     }
 
     #[test]
-    fn cli_parses_all_subcommands() {
-        for args in [
-            vec!["prism", "decode", "hash"],
-            vec!["prism", "decode", "--raw", "error text"],
-            vec!["prism", "trace", "hash"],
-            vec!["prism", "replay", "hash", "--interactive"],
-            vec!["prism", "profile", "hash"],
-            vec!["prism", "inspect", "hash"],
-            vec!["prism", "diff", "hash", "--xdr"],
-            vec!["prism", "whatif", "hash", "--modify", "patch.json"],
-            vec![
-                "prism", "export", "hash", "--format", "test", "--out", "tests",
-            ],
-            vec!["prism", "serve", "--port", "8080", "--host", "127.0.0.1"],
-            vec!["prism", "db", "update"],
-            vec!["prism", "completions", "bash"],
+    fn config_path_absent_by_default() {
+        let cli = Cli::try_parse_from(["grat", "db", "update"]).expect("cli should parse");
+        assert!(cli.config_path.is_none());
+    }
+
+    #[test]
+    fn defaults_to_warn_without_verbose() {
+        let warn = build_log_filter(0).to_string();
+        let debug = build_log_filter(1).to_string();
+        let trace = build_log_filter(2).to_string();
+
+        assert!(warn.contains("grat=warn"));
+        assert!(debug.contains("grat=debug"));
+        assert!(trace.contains("grat=trace"));
+        assert!(trace.contains("grat_core=trace"));
+    }
+
+    #[test]
+    fn version_string_includes_build_hash_and_protocol() {
+        let version = build_version();
+
+        assert!(version.contains(grat_core::VERSION));
+        assert!(version.contains(BUILD_HASH));
+        assert!(version.contains(&grat_core::SOROBAN_PROTOCOL_VERSION.to_string()));
+    }
+
+    #[test]
+    fn parses_no_cache_flag_on_decode() {
+        let cli = Cli::try_parse_from(["grat", "decode", "abc123", "--no-cache"])
+            .expect("cli should parse with --no-cache");
+        assert!(cli.no_cache);
+    }
+
+    #[test]
+    fn network_defaults_to_none_so_config_can_supply_it() {
+        let cli = Cli::try_parse_from(["grat", "db", "update"]).expect("cli should parse");
+        assert!(cli.network.is_none());
+    }
+
+    #[test]
+    fn accepts_all_documented_networks() {
+        for name in ["testnet", "mainnet", "futurenet", "standalone"] {
+            let cli = Cli::try_parse_from(["grat", "--network", name, "db", "update"])
+                .expect("network should parse");
+            assert_eq!(cli.network.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_network() {
+        assert!(Cli::try_parse_from(["grat", "--network", "bogus", "db", "update"]).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_output_format() {
+        assert!(Cli::try_parse_from(["grat", "--output", "xml", "db", "update"]).is_err());
+    }
+
+    #[test]
+    fn parses_rpc_url_and_rejects_invalid_url() {
+        let cli =
+            Cli::try_parse_from(["grat", "--rpc-url", "http://localhost:9000", "db", "update"])
+                .expect("cli should parse");
+        assert_eq!(cli.rpc_url.as_deref(), Some("http://localhost:9000"));
+        assert!(Cli::try_parse_from(["grat", "--rpc-url", "not a url", "db", "update"]).is_err());
+    }
+
+    #[test]
+    fn parses_no_color_and_offline_flags() {
+        let cli = Cli::try_parse_from(["grat", "--no-color", "--offline", "db", "update"])
+            .expect("cli should parse");
+        assert!(cli.no_color);
+        assert!(cli.offline);
+    }
+
+    #[test]
+    fn no_cache_absent_by_default() {
+        let cli = Cli::try_parse_from(["grat", "decode", "abc123"]).expect("cli should parse");
+        assert!(!cli.no_cache);
+    }
+
+    #[test]
+    fn parses_inspect_tx_hash_and_optional_op_index() {
+        let cli = Cli::try_parse_from(["grat", "inspect", "abc123"]).expect("cli should parse");
+        match cli.command {
+            Commands::Inspect(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert!(args.op_index.is_none());
+            }
+            _ => panic!("expected inspect command"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "grat",
+            "inspect",
+            "abc123",
+            "--op-index",
+            "0",
+            "--save",
+            "op0.json",
+        ])
+        .expect("cli should parse inspect with --op-index and --save");
+        assert_eq!(cli.save.as_deref(), Some("op0.json"));
+        match cli.command {
+            Commands::Inspect(args) => {
+                assert_eq!(args.tx_hash, "abc123");
+                assert_eq!(args.op_index, Some(0));
+            }
+            _ => panic!("expected inspect command"),
+        }
+    }
+
+    #[test]
+    fn parses_quiet_flag_for_diagnostic() {
+        let cli = Cli::try_parse_from(["grat", "diagnostic", "--quiet"])
+            .expect("diagnostic should parse with --quiet");
+        match cli.command {
+            Commands::Diagnostic(args) => assert!(args.quiet),
+            _ => panic!("expected diagnostic command"),
+        }
+    }
+
+    fn completion_script(shell: clap_complete::Shell) -> String {
+        let mut out = Vec::new();
+        write_completions(shell, &mut out).expect("completions should be generated");
+        String::from_utf8(out).expect("completion script should be valid UTF-8")
+    }
+
+    #[test]
+    fn parses_completions_shell_argument() {
+        for (name, expected) in [
+            ("bash", clap_complete::Shell::Bash),
+            ("elvish", clap_complete::Shell::Elvish),
+            ("fish", clap_complete::Shell::Fish),
+            ("powershell", clap_complete::Shell::PowerShell),
+            ("zsh", clap_complete::Shell::Zsh),
         ] {
+            let cli = Cli::try_parse_from(["grat", "completions", name]).expect("should parse");
+            match cli.command {
+                Commands::Completions { shell } => assert_eq!(shell, expected),
+                _ => panic!("expected completions command"),
+            }
+        }
+    }
+
+    #[test]
+    fn completions_rejects_unknown_shell() {
+        assert!(Cli::try_parse_from(["grat", "completions", "tcsh"]).is_err());
+        assert!(Cli::try_parse_from(["grat", "completions"]).is_err());
+    }
+
+    #[test]
+    fn completions_are_generated_for_every_supported_shell() {
+        use clap::ValueEnum;
+
+        for shell in clap_complete::Shell::value_variants() {
+            let script = completion_script(*shell);
+            assert!(!script.trim().is_empty(), "{shell} script is empty");
             assert!(
-                Cli::try_parse_from(&args).is_ok(),
-                "failed to parse {args:?}"
+                script.contains("grat"),
+                "{shell} script never mentions grat"
             );
         }
     }
 
     #[test]
-    fn output_format_round_trips() {
-        for (text, expected) in [
-            ("human", OutputFormat::Human),
-            ("json", OutputFormat::Json),
-            ("compact", OutputFormat::Compact),
-            ("short", OutputFormat::Short),
-        ] {
-            assert_eq!(text.parse::<OutputFormat>().unwrap(), expected);
-            assert_eq!(expected.as_str(), text);
+    fn completions_cover_every_subcommand_and_global_flag() {
+        use clap::ValueEnum;
+
+        let cmd = Cli::command();
+        let subcommands: Vec<String> = cmd
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(|sub| sub.get_name().to_string())
+            .collect();
+        let global_flags: Vec<String> = cmd
+            .get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .filter_map(|arg| arg.get_long().map(str::to_string))
+            .collect();
+
+        assert!(subcommands.iter().any(|name| name == "completions"));
+        assert!(global_flags.iter().any(|flag| flag == "output"));
+        assert!(global_flags.iter().any(|flag| flag == "network"));
+
+        for shell in clap_complete::Shell::value_variants() {
+            let script = completion_script(*shell);
+            for name in &subcommands {
+                assert!(
+                    script.contains(name.as_str()),
+                    "{shell}: missing subcommand `{name}`"
+                );
+            }
+            for flag in &global_flags {
+                assert!(
+                    script.contains(flag.as_str()),
+                    "{shell}: missing global flag `--{flag}`"
+                );
+            }
         }
-        assert!("yaml".parse::<OutputFormat>().is_err());
+    }
+
+    #[test]
+    fn completions_tolerate_a_closed_pipe() {
+        struct ClosedPipe;
+
+        impl std::io::Write for ClosedPipe {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        write_completions(clap_complete::Shell::Bash, &mut ClosedPipe)
+            .expect("a closed pipe should not be an error");
     }
 }
