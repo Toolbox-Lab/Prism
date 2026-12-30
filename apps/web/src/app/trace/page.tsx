@@ -14,7 +14,7 @@ export default function TracePage() {
 
   const wsUrl =
     typeof window !== "undefined"
-      ? `ws://${window.location.hostname}:8080`
+      ? `ws://${window.location.hostname}:8080/ws`
       : "";
 
   const { trace, loading, requestTrace, streaming, streamError } =
