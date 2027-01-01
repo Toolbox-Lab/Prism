@@ -268,6 +268,62 @@ mod tests {
     }
 
     #[test]
+    fn invocation_panel_shows_the_error_status_below_the_return_value() {
+        let mut state = super::super::state::fixture();
+        state.selected_invocation.as_mut().unwrap().is_error = true;
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|frame| render(frame, &state)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        for label in [
+            "Contract:",
+            "Function:",
+            "Arguments:",
+            "Return:",
+            "Error: true",
+        ] {
+            assert!(text.contains(label), "missing {label}");
+        }
+    }
+
+    #[test]
+    fn long_invocation_values_cannot_displace_summary_fields() {
+        let mut state = super::super::state::fixture();
+        let entry = state.selected_invocation.as_mut().unwrap();
+        entry.contract_id = format!("C{}", "A".repeat(55));
+        entry.function_name = "long_function".repeat(10);
+        entry.arguments = vec!["\u{e9}\n\u{1f980}\r\u{754c}".repeat(50)];
+        entry.return_value = Some("long\nreturn".repeat(50));
+        entry.is_error = true;
+        for width in [80, 120] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| render(frame, &state)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            for label in [
+                "Contract:",
+                "Function:",
+                "Arguments:",
+                "Return:",
+                "Error: true",
+            ] {
+                assert!(text.contains(label), "missing {label} at width {width}");
+            }
+            assert!(text.contains(r"\n") && text.contains(r"\r"));
+        }
+    }
+
+    #[test]
     fn layout_resizes_and_keeps_footer_visible() {
         let state = super::super::state::fixture();
         for (width, height) in [(120, 24), (60, 20), (40, 15), (1, 1), (0, 0)] {
