@@ -1002,8 +1002,8 @@ mod tests {
                 "feeBump": false
             }
         }"#;
-        let resp: JsonRpcResponse<GetTransactionResponse> = serde_json::from_str(bool_json).unwrap();
+        let resp: JsonRpcResponse<GetTransactionResponse> =
+            serde_json::from_str(bool_json).unwrap();
         assert_eq!(resp.result.unwrap().fee_bump, Some(false));
     }
-
 }

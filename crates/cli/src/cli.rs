@@ -118,9 +118,8 @@ fn resolve_output<T: ValueEnum + Default>(
     if let Some(output) = local {
         return Ok(output);
     }
-    T::from_str(global_output.trim(), true).map_err(|_| {
-        anyhow::anyhow!("unsupported output format `{global_output}` for `{command}`")
-    })
+    T::from_str(global_output.trim(), true)
+        .map_err(|_| anyhow::anyhow!("unsupported output format `{global_output}` for `{command}`"))
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
