@@ -1,16 +1,12 @@
-[lints]
+﻿[lints]
 workspace = true
 
 [package]
-name = "grat"
+name = "grat-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description.workspace = true
-publish = false
-description = "CLI binary for Grat — Soroban Transaction Debugger"
-description = "Grat CLI — Soroban Transaction Debugger"
-build = "build.rs"
+description = "Command-line interface for Grat - Soroban Transaction Debugger"
 
 [[bin]]
 name = "grat"
@@ -21,106 +17,31 @@ name = "grat_cli"
 path = "src/lib.rs"
 
 [dependencies]
-# The commands in this crate use the taxonomy and version APIs only; the
-# decode/replay stack is not needed (and pulls in soroban-env-host).
-# Declared directly (not via workspace) because Cargo ignores
-# `default-features = false` on workspace-inherited dependencies.
-grat-core = { path = "../core", default-features = false, features = ["taxonomy"] }
+grat-core = { workspace = true, features = ["decode", "replay"] }
+stellar-xdr = { workspace = true }
+stellar-strkey = { workspace = true }
 
-# CLI framework
 clap = { workspace = true }
-clap_complete = { workspace = true }
+tokio = { workspace = true }
 anyhow = { workspace = true }
-
-# Terminal output
-colored = { workspace = true }
-
-# Serialization
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-# Async runtime / local streaming server
-tokio = { workspace = true }
-axum = { workspace = true }
-futures-util = { workspace = true }
-
-# Configuration & filesystem locations
-directories = { workspace = true }
-toml = { workspace = true }
-
-# HTTP client (diagnostics)
-reqwest = { workspace = true }
-
-# Credential prompts
-rpassword = { workspace = true }
-
-# Logging
+base64 = { workspace = true }
+hex = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-
-[dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
-tokio = { workspace = true }
-[dependencies]
-grat-core = { workspace = true }
-stellar-xdr = { workspace = true }
-fs2     = "0.4"
-walkdir = "2"
-reqwest = { workspace = true }
-libc = { workspace = true }
-
-# CLI Framework
-clap = { workspace = true }
-clap_complete = { workspace = true }
-anyhow = { workspace = true }
 colored = { workspace = true }
-owo-colors = "4"
-indicatif = { workspace = true }
-dialoguer = { workspace = true }
-tabled = { workspace = true }
-termcolor = { workspace = true }
-
-# Async
-tokio = { workspace = true }
-tokio-tungstenite = { workspace = true }
-futures-util = { workspace = true }
-axum = { version = "0.7", features = ["ws"] }
-tower = "0.4"
-tower-http = { version = "0.5", features = ["fs", "trace"] }
-
-# Serialization
-serde = { workspace = true }
-serde_json = { workspace = true }
-toml = { workspace = true }
-
-# Security & Credentials
-rpassword = { workspace = true }
-
-# TUI (Tier 3)
 ratatui = { workspace = true }
 crossterm = { workspace = true }
-
-# Paths
-directories = { workspace = true }
-
-# Logging
-tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
-
-semver = "1.0"
-chrono = { version = "0.4", features = ["serde"] }
-dirs = "5.0"
-url = "2"
-
-# Markdown
-pulldown-cmark = { workspace = true }
-unicode-width = { workspace = true }
+futures-util = { workspace = true }
+indicatif = { workspace = true }
+fs2 = "0.4"
 
 [dev-dependencies]
-assert_cmd = "2"
-predicates = "3"
 tempfile = "3"
 stellar-xdr = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
+assert_cmd = "2"
+predicates = "3"

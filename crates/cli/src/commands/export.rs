@@ -82,30 +82,22 @@ impl From<Outcome> for ExpectedOutcome {
 /// The serialisation format for the exported output.
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum OutputFormat {
-    #[value(alias = "test")]
     Rust,
     Json,
     Trace,
 }
 
-pub async fn run(
-    args: &ExportArgs,
-    network: &NetworkConfig,
-    _output_format: &str,
-    quiet: &bool,
-) -> Result<()> {
+pub async fn run(args: &ExportArgs, network: &NetworkConfig) -> Result<()> {
     let tx_hash = normalize_tx_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
-    if !*quiet {
-        eprintln!(
-            "{} exporting {} from {} as {:?}…",
-            "→".cyan(),
-            tx_hash.dimmed(),
-            network.network,
-            args.format
-        );
-    }
+    eprintln!(
+        "{} exporting {} from {} as {:?}…",
+        "→".cyan(),
+        tx_hash.dimmed(),
+        network.network,
+        args.format
+    );
 
     match args.format {
         OutputFormat::Rust | OutputFormat::Json => run_rust_or_json(args, &tx_hash, network).await,

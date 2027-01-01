@@ -28,6 +28,10 @@ pub struct DecodeArgs {
     /// Print a one-line summary per operation (same as --output short)
     #[arg(long)]
     pub short: bool,
+
+    /// Save the JSON report to this path
+    #[arg(long)]
+    pub save: Option<String>,
 }
 
 pub(crate) struct DecodedInput {
@@ -53,6 +57,7 @@ pub async fn run_with_options(
     save: Option<&str>,
     offline: bool,
 ) -> anyhow::Result<()> {
+    let save = args.save.as_deref().or(save);
     let effective_output = if args.short { "short" } else { output_format };
     let input = args.tx_hash.trim();
 

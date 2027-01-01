@@ -2,7 +2,7 @@ use crate::error::{GratError, GratResult};
 use crate::network::NetworkConfig;
 use crate::rpc::jsonrpc::{JsonRpcRequest, JsonRpcResponse};
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::time::{Duration, Instant};
 
 const BASE_DELAY_MS: u64 = 100;
@@ -99,18 +99,67 @@ pub enum TransactionStatus {
     Failed,
 }
 
+fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumberOrString {
+        Number(u64),
+        String(String),
+    }
+
+    match Option::<NumberOrString>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(NumberOrString::Number(value)) => Ok(Some(value)),
+        Some(NumberOrString::String(value)) => value
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
+}
+
+fn deserialize_optional_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BoolOrString {
+        Bool(bool),
+        String(String),
+    }
+
+    match Option::<BoolOrString>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(BoolOrString::Bool(value)) => Ok(Some(value)),
+        Some(BoolOrString::String(value)) => match value.trim().to_ascii_lowercase().as_str() {
+            "true" => Ok(Some(true)),
+            "false" => Ok(Some(false)),
+            other => Err(serde::de::Error::custom(format!(
+                "invalid boolean value `{other}`"
+            ))),
+        },
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetTransactionResponse {
     pub status: TransactionStatus,
     pub latest_ledger: u32,
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
     pub latest_ledger_close_time: Option<u64>,
     pub oldest_ledger: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
     pub oldest_ledger_close_time: Option<u64>,
     pub ledger: Option<u32>,
     pub created_at: Option<String>,
     pub application_order: Option<u32>,
-    pub fee_bump: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_bool")]
+    pub fee_bump: Option<bool>,
     pub envelope_xdr: Option<String>,
     pub result_xdr: Option<String>,
     pub result_meta_xdr: Option<String>,
@@ -922,5 +971,39 @@ mod tests {
             GratError::RpcError(msg) => assert!(msg.contains("contract trap")),
             _ => panic!("Expected GratError::RpcError"),
         }
+    }
+    #[test]
+    fn test_get_transaction_accepts_string_timestamps_and_fee_bump_forms() {
+        let json = r#"{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "status": "SUCCESS",
+                "latestLedger": 500,
+                "latestLedgerCloseTime": "1711620000",
+                "oldestLedger": 100,
+                "oldestLedgerCloseTime": "1711610000",
+                "feeBump": "true"
+            }
+        }"#;
+
+        let resp: JsonRpcResponse<GetTransactionResponse> = serde_json::from_str(json).unwrap();
+        let result = resp.result.unwrap();
+        assert_eq!(result.latest_ledger_close_time, Some(1_711_620_000));
+        assert_eq!(result.oldest_ledger_close_time, Some(1_711_610_000));
+        assert_eq!(result.fee_bump, Some(true));
+
+        let bool_json = r#"{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "status": "SUCCESS",
+                "latestLedger": 500,
+                "feeBump": false
+            }
+        }"#;
+        let resp: JsonRpcResponse<GetTransactionResponse> =
+            serde_json::from_str(bool_json).unwrap();
+        assert_eq!(resp.result.unwrap().fee_bump, Some(false));
     }
 }

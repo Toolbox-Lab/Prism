@@ -1,70 +1,93 @@
-use clap::Args;
-use grat_core::types::config::NetworkConfig;
+use crate::output::trace_tree::TraceTree;
+use anyhow::{Context, Result};
+use clap::ValueEnum;
+use grat_core::network::config::NetworkConfig;
+use grat_core::types::trace::ExecutionTrace;
+use std::fmt::Write as _;
 
-#[derive(Args)]
-pub struct TraceArgs {
-    #[arg(index = 1, value_name = "TX_HASH")]
-    pub tx_hash: String,
-
-    #[arg(long, short)]
-    pub output_file: Option<String>,
-
-    #[arg(long)]
-    pub auth: bool,
-
-    #[arg(long)]
-    pub auth_only: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum TraceOutput {
+    /// Human-readable execution tree.
+    #[default]
+    Human,
+    /// Full ExecutionTrace as JSON.
+    Json,
 }
 
-pub async fn run(
-    args: TraceArgs,
-    network: &NetworkConfig,
-    output_format: &str,
-    save: Option<&str>,
-) -> anyhow::Result<()> {
-    let progress = indicatif::ProgressBar::new_spinner();
-    progress.set_message("Reconstructing state and replaying transaction...");
-    progress.enable_steady_tick(std::time::Duration::from_millis(100));
+#[derive(Debug, Clone, clap::Args)]
+pub struct TraceArgs {
+    /// Transaction hash to replay and trace.
+    pub tx_hash: String,
 
-    let trace = grat_core::replay::replay_transaction(&args.tx_hash, network).await?;
+    #[arg(long, value_enum)]
+    pub output: Option<TraceOutput>,
+}
 
-    progress.finish_and_clear();
+pub async fn run(args: &TraceArgs, config: &NetworkConfig) -> Result<()> {
+    let trace = grat_core::replay::replay_transaction(&args.tx_hash, config)
+        .await
+        .with_context(|| format!("Failed to replay transaction {}", args.tx_hash))?;
 
-    let output = if args.auth || args.auth_only {
-        match crate::output::OutputFormat::parse(output_format) {
-            crate::output::OutputFormat::Human => {
-                if args.auth_only {
-                    crate::output::auth_tree::render_auth_only(&trace)?
-                } else {
-                    crate::output::auth_tree::render_auth_tree(&trace)?
-                }
-            }
-            crate::output::OutputFormat::Json if args.auth_only => {
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "tx_hash": &trace.tx_hash,
-                    "auth_chains": &trace.auth_chains,
-                }))?
-            }
-            crate::output::OutputFormat::Json | crate::output::OutputFormat::Short => {
-                crate::output::format_trace(&trace, output_format)?
-            }
-        }
-    } else {
-        crate::output::format_trace(&trace, output_format)?
-    };
-
-    if let Some(path) = args.output_file {
-        std::fs::write(&path, &output)?;
-        println!("Trace written to {path}");
-    } else {
-        println!("{output}");
+    match args.output.unwrap_or_default() {
+        TraceOutput::Human => print!("{}", render_trace_human(&trace)),
+        TraceOutput::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&trace)
+                .context("Failed to serialize execution trace to JSON")?
+        ),
     }
 
-    if let Some(path) = save {
-        let json = serde_json::to_string_pretty(&trace)?;
-        std::fs::write(path, &json)
-            .map_err(|e| anyhow::anyhow!("Failed to write save file '{path}': {e}"))?;
-        eprintln!("Saved trace to {path}");
-    }
     Ok(())
+}
+
+pub fn render_trace_human(trace: &ExecutionTrace) -> String {
+    let tree = TraceTree::from_trace(trace);
+    let mut out = String::new();
+
+    let _ = writeln!(out, "Execution Trace");
+    let _ = writeln!(out, "===============");
+    let _ = writeln!(out, "Transaction: {}", trace.tx_hash);
+    let _ = writeln!(out, "Network:     {}", trace.network);
+    let _ = writeln!(out, "Ledger:      {}", trace.ledger_sequence);
+    let _ = writeln!(out, "Invocations: {}", tree.roots.len());
+    let _ = writeln!(out, "Diagnostic events: {}", trace.diagnostic_events.len());
+    let _ = writeln!(out);
+    let _ = writeln!(out, "{}", tree.render());
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grat_core::types::trace::{ContractInvocation, ResourceProfile, StateDiff, TraceId};
+
+    #[test]
+    fn human_trace_renders_tree_and_header() {
+        let trace = ExecutionTrace {
+            tx_hash: "abc".to_string(),
+            ledger_sequence: 10,
+            network: "testnet".to_string(),
+            invocations: vec![ContractInvocation {
+                trace_id: TraceId("trace".to_string()),
+                contract_id: "CABC".to_string(),
+                function_name: "transfer".to_string(),
+                arguments: vec!["1".to_string()],
+                return_value: None,
+                host_calls: Vec::new(),
+                sub_invocations: Vec::new(),
+                total_cpu_instructions: 0,
+                total_memory_bytes: 0,
+                is_error: false,
+            }],
+            state_diff: StateDiff::default(),
+            resource_profile: ResourceProfile::default(),
+            diagnostic_events: Vec::new(),
+            auth_chains: Vec::new(),
+        };
+
+        let rendered = render_trace_human(&trace);
+        assert!(rendered.contains("Execution Trace"));
+        assert!(rendered.contains("CABC.transfer(1)"));
+    }
 }
