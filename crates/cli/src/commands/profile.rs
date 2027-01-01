@@ -7,9 +7,10 @@ use std::path::Path;
 
 const BAR_WIDTH: usize = 24;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum ProfileOutput {
     /// Human-readable bars, hotspots, and warnings.
+    #[default]
     Human,
     /// Full ResourceProfile as JSON.
     Json,
@@ -22,8 +23,8 @@ pub struct ProfileArgs {
     /// Transaction hash to profile.
     pub tx_hash: String,
 
-    #[arg(long, value_enum, default_value_t = ProfileOutput::Human)]
-    pub output: ProfileOutput,
+    #[arg(long, value_enum)]
+    pub output: Option<ProfileOutput>,
 
     /// Also write the JSON profile to this path.
     #[arg(long)]
@@ -45,7 +46,10 @@ pub async fn run(args: &ProfileArgs, config: &NetworkConfig) -> Result<()> {
         save_profile_json(profile, path)?;
     }
 
-    println!("{}", render_profile(profile, args.output));
+    println!(
+        "{}",
+        render_profile(profile, args.output.unwrap_or_default())
+    );
     Ok(())
 }
 

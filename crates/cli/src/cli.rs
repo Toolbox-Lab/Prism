@@ -12,7 +12,8 @@ use crate::commands::{
     trace, whatif,
 };
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -109,6 +110,19 @@ pub enum Command {
     Diff(DiffArgs),
 }
 
+fn resolve_output<T: ValueEnum + Default>(
+    global_output: &str,
+    local: Option<T>,
+    command: &str,
+) -> Result<T> {
+    if let Some(output) = local {
+        return Ok(output);
+    }
+    T::from_str(global_output.trim(), true).map_err(|_| {
+        anyhow::anyhow!("unsupported output format `{global_output}` for `{command}`")
+    })
+}
+
 pub async fn run(cli: Cli) -> Result<()> {
     let Cli {
         network,
@@ -120,7 +134,8 @@ pub async fn run(cli: Cli) -> Result<()> {
         network.rpc_url.as_deref(),
         network.network_passphrase.as_deref(),
     )?;
-    let _ = global.no_color;
+    let color_enabled = !global.no_color && std::env::var_os("NO_COLOR").is_none();
+    colored::control::set_override(color_enabled);
 
     match command {
         Command::Decode(args) => {
@@ -143,12 +158,27 @@ pub async fn run(cli: Cli) -> Result<()> {
             )
             .await
         }
-        Command::Inspect(args) => inspect::run(&args, &config).await,
+        Command::Inspect(mut args) => {
+            args.output = Some(resolve_output(&global.output, args.output, "inspect")?);
+            inspect::run(&args, &config).await
+        }
         Command::Replay(args) => replay::run(&args, &config).await,
         Command::Whatif(args) => whatif::run(&args, &config).await,
         Command::Export(args) => export::run(&args, &config).await,
-        Command::Trace(args) => trace::run(&args, &config).await,
-        Command::Profile(args) => profile::run(&args, &config).await,
-        Command::Diff(args) => diff::run(&args, &config).await,
+        Command::Trace(mut args) => {
+            args.output = Some(resolve_output(&global.output, args.output, "trace")?);
+            trace::run(&args, &config).await
+        }
+        Command::Profile(mut args) => {
+            args.output = Some(resolve_output(&global.output, args.output, "profile")?);
+            if args.save.is_none() {
+                args.save = global.save.as_deref().map(PathBuf::from);
+            }
+            profile::run(&args, &config).await
+        }
+        Command::Diff(mut args) => {
+            args.output = Some(resolve_output(&global.output, args.output, "diff")?);
+            diff::run(&args, &config).await
+        }
     }
 }

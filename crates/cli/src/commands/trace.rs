@@ -5,9 +5,10 @@ use grat_core::network::config::NetworkConfig;
 use grat_core::types::trace::ExecutionTrace;
 use std::fmt::Write as _;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum TraceOutput {
     /// Human-readable execution tree.
+    #[default]
     Human,
     /// Full ExecutionTrace as JSON.
     Json,
@@ -18,8 +19,8 @@ pub struct TraceArgs {
     /// Transaction hash to replay and trace.
     pub tx_hash: String,
 
-    #[arg(long, value_enum, default_value_t = TraceOutput::Human)]
-    pub output: TraceOutput,
+    #[arg(long, value_enum)]
+    pub output: Option<TraceOutput>,
 }
 
 pub async fn run(args: &TraceArgs, config: &NetworkConfig) -> Result<()> {
@@ -27,7 +28,7 @@ pub async fn run(args: &TraceArgs, config: &NetworkConfig) -> Result<()> {
         .await
         .with_context(|| format!("Failed to replay transaction {}", args.tx_hash))?;
 
-    match args.output {
+    match args.output.unwrap_or_default() {
         TraceOutput::Human => print!("{}", render_trace_human(&trace)),
         TraceOutput::Json => println!(
             "{}",

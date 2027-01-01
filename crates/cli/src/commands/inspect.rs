@@ -16,9 +16,10 @@ use stellar_xdr::curr::{
     TransactionV1Envelope,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum InspectOutput {
     /// Human-readable transaction summary.
+    #[default]
     Human,
     /// Machine-readable JSON report.
     Json,
@@ -29,8 +30,8 @@ pub struct InspectArgs {
     /// Transaction hash to inspect.
     pub tx_hash: String,
 
-    #[arg(long, value_enum, default_value_t = InspectOutput::Human)]
-    pub output: InspectOutput,
+    #[arg(long, value_enum)]
+    pub output: Option<InspectOutput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +70,10 @@ pub async fn run(args: &InspectArgs, config: &NetworkConfig) -> Result<()> {
         .with_context(|| format!("Failed to fetch transaction {}", args.tx_hash))?;
 
     let report = build_inspect_report(&args.tx_hash, config, &tx_data)?;
-    println!("{}", render_inspect_report(&report, args.output));
+    println!(
+        "{}",
+        render_inspect_report(&report, args.output.unwrap_or_default())
+    );
     Ok(())
 }
 

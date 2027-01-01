@@ -8,9 +8,10 @@ use grat_core::xdr::diff::diff_contract_data;
 use std::fmt::Write as _;
 use stellar_xdr::curr::{LedgerEntry, LedgerEntryData, LedgerKey, Limits, ReadXdr, ScVal};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum DiffOutput {
     /// Human-readable state changes.
+    #[default]
     Human,
     /// Machine-readable StateDiff JSON.
     Json,
@@ -21,8 +22,8 @@ pub struct DiffArgs {
     /// Transaction hash to replay and diff.
     pub tx_hash: String,
 
-    #[arg(long, value_enum, default_value_t = DiffOutput::Human)]
-    pub output: DiffOutput,
+    #[arg(long, value_enum)]
+    pub output: Option<DiffOutput>,
 
     /// Show raw hex XDR values instead of decoded entry summaries.
     #[arg(long)]
@@ -36,7 +37,7 @@ pub async fn run(args: &DiffArgs, config: &NetworkConfig) -> Result<()> {
 
     println!(
         "{}",
-        render_state_diff(&trace.state_diff, args.output, args.xdr)
+        render_state_diff(&trace.state_diff, args.output.unwrap_or_default(), args.xdr)
     );
     Ok(())
 }
