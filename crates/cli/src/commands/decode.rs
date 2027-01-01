@@ -14,7 +14,7 @@ use indicatif::ProgressBar;
 use serde_json::Value;
 use stellar_xdr::curr::{DiagnosticEvent, TransactionMeta};
 
-#[derive(Args)]
+#[derive(Debug, Args)]
 pub struct DecodeArgs {
     /// Transaction hash to look up, or base64-encoded XDR for an offline decode
     #[arg(value_name = "TX_HASH|XDR")]

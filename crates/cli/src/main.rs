@@ -101,7 +101,6 @@ enum Commands {
     Whatif(commands::whatif::WhatIfArgs),
 
     Export(commands::export::ExportArgs),
-
     #[command(next_help_heading = "System & Data Commands")]
     Db(commands::db::DbArgs),
 
@@ -139,7 +138,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let color_enabled = output::theme::resolve_color_enabled(cli.no_color);
-    let mut update_check = if cli.offline {
+    let mut update_check = if cli.offline || cli.quiet {
         None
     } else {
         Some(tokio::spawn(version_check::check_for_updates()))
@@ -225,8 +224,10 @@ async fn main() -> anyhow::Result<()> {
         if let Ok(joined) =
             tokio::time::timeout(std::time::Duration::from_millis(50), &mut *handle).await
         {
-            if let Ok(Some(version)) = joined {
-                eprintln!("A new version of grat is available: v{version}");
+            if !cli.quiet {
+                if let Ok(Some(version)) = joined {
+                    eprintln!("A new version of grat is available: v{version}");
+                }
             }
         } else {
             handle.abort();

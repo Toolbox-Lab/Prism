@@ -23,7 +23,7 @@ libc = { workspace = true }
 
 # CLI Framework
 clap = { workspace = true }
-clap_complete = "4"
+clap_complete = { workspace = true }
 anyhow = { workspace = true }
 colored = { workspace = true }
 owo-colors = "4"

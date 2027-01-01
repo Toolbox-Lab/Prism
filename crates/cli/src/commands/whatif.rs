@@ -34,8 +34,12 @@ pub struct WhatIfArgs {
     ///   `ModifyLedgerEntry`   – `{"type":"ModifyLedgerEntry","key":"<b64>","new_value":"<b64 or JSON>"}`
     ///   `ModifyResourceLimits`– `{"type":"ModifyResourceLimits","cpu_limit":5000000}`
     ///   `ModifyAuth`          – `{"type":"ModifyAuth","add_signer":"G..."}`
-    #[arg(long, value_name = "JSON", required = true)]
+    #[arg(long, value_name = "JSON", conflicts_with = "modify")]
     pub patch: Vec<String>,
+
+    /// File containing a JSON patch (or array of patches) to apply.
+    #[arg(long, short = 'm', value_name = "PATCH_FILE", conflicts_with = "patch")]
+    pub modify: Option<std::path::PathBuf>,
 }
 
 /// Thin wrapper around the `type`-discriminated JSON representation that lets
@@ -97,8 +101,24 @@ pub async fn run(
     let tx_hash = normalise_hash(&args.tx_hash)
         .with_context(|| format!("invalid transaction hash {:?}", args.tx_hash))?;
 
-    let patches: Vec<WhatIfPatch> = args
-        .patch
+    let mut raw_patches = args.patch.clone();
+    if let Some(path) = &args.modify {
+        let contents = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read patch file {}", path.display()))?;
+        let value: serde_json::Value = serde_json::from_str(&contents)
+            .with_context(|| format!("patch file {} is not valid JSON", path.display()))?;
+        match value {
+            serde_json::Value::Array(items) => {
+                raw_patches.extend(items.into_iter().map(|item| item.to_string()));
+            }
+            other => raw_patches.push(other.to_string()),
+        }
+    }
+    if raw_patches.is_empty() {
+        anyhow::bail!("at least one --patch or --modify is required");
+    }
+
+    let patches: Vec<WhatIfPatch> = raw_patches
         .iter()
         .enumerate()
         .map(|(i, raw)| {

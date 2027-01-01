@@ -14,7 +14,7 @@ use crate::ui::error_summary::ErrorSummaryList;
 
 const DEFAULT_BATCH_CONCURRENCY: usize = 8;
 
-#[derive(Args)]
+#[derive(Debug, Args)]
 pub struct BatchArgs {
     /// Transaction hashes, raw base64 XDR blobs, or a path to a file with one
     /// input per line (`-` reads stdin)

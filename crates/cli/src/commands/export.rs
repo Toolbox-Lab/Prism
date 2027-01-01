@@ -82,6 +82,7 @@ impl From<Outcome> for ExpectedOutcome {
 /// The serialisation format for the exported output.
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum OutputFormat {
+    #[value(alias = "test")]
     Rust,
     Json,
     Trace,
