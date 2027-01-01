@@ -4,6 +4,8 @@ members = [
     "crates/cli",
     "crates/core",
     "crates/wasm",
+    "crates/cli",
+    "crates/wasm",
 ]
 
 [workspace.lints.rust]
@@ -66,7 +68,8 @@ hex = "0.4.3"
 libc = "0.2"
 sha2 = "0.10"
 
-# Web Server (using built-in HTTP server)
+# Web Server
+axum = { version = "0.8", features = ["ws"] }
 
 # CLI Framework & Output
 clap = { version = "4", features = ["derive", "env", "color"] }
